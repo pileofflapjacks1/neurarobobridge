@@ -112,12 +112,15 @@ app.innerHTML = `
         <div id="humanoidSkills" hidden>
           <div class="row">
             <button type="button" class="skill humanoid-skill" data-skill="go_to" disabled>Go to</button>
+            <button type="button" class="skill humanoid-skill" data-skill="follow_me" disabled>Follow me</button>
             <button type="button" class="skill humanoid-skill" data-skill="hand_over" disabled>Hand over</button>
+            <button type="button" class="skill humanoid-skill" data-skill="open_door" disabled>Open door</button>
           </div>
           <p class="hint">
-            Go to walks the base between two goals. Hand over presents the gripper.
-            Both wait for confirm in Supervised and Shared. Teleop runs them immediately.
-            The fixed-base arm has no Go to.
+            Go to walks between two goals. Follow me steps one meter ahead of the base.
+            Hand over presents the gripper. Open door reaches a handle, pulls, and lets go.
+            All four wait for confirm in Supervised and Shared. Teleop runs them immediately.
+            The arm keeps pick, place, wave, and home.
           </p>
         </div>
         <div class="row">
@@ -265,8 +268,8 @@ function createBridge(): NeuraRoboBridge {
       minCommandIntervalMs: 40,
       enableEmergencyStop: true,
       watchdogTimeoutMs: 0, // interactive demo — no silent timeout
-      // Arm stays immediate. Humanoid go_to / hand_over use the library confirm gate.
-      confirmTasks: humanoid ? ["go_to", "hand_over"] : [],
+      // Arm stays immediate. Humanoid locomotion and contact tasks use the library confirm gate.
+      confirmTasks: humanoid ? ["go_to", "follow_me", "hand_over", "open_door"] : [],
       confirmNavigate: humanoid,
       confirmTimeoutMs: 12_000,
       defaultControlMode: "supervised",
@@ -311,7 +314,9 @@ function describePending(p: PendingConfirmation): string {
   const pos = payload?.position;
   const where = pos
     ? ` → (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`
-    : "";
+    : p.task === "follow_me"
+      ? " → 1 m ahead of the base"
+      : "";
   const secs = Math.max(1, Math.ceil((p.expiresAt - Date.now()) / 1000));
   return `${p.task ?? p.kind}${where}. Confirm to run, or reject. Expires in ${secs}s.`;
 }
@@ -672,14 +677,22 @@ app.querySelectorAll<HTMLButtonElement>(".skill").forEach((btn) => {
       place_object: { x: -0.25, y: 0.12, z: 0.22 },
       wave: { x: 0.3, y: 0.15, z: 0.55 },
       hand_over: { x: 0.28, y: 0.0, z: 0.62 },
+      open_door: { x: 0.45, y: 0.0, z: 0.9 },
     };
-    const highRisk = skill === "go_to" || skill === "hand_over";
+    const highRisk =
+      skill === "go_to" ||
+      skill === "follow_me" ||
+      skill === "hand_over" ||
+      skill === "open_door";
+    const base = lastState?.basePose?.position;
     const position =
       skill === "go_to"
         ? (goToFlip = !goToFlip)
           ? { x: 0.62, y: -0.36, z: 0 }
           : { x: -0.2, y: 0.32, z: 0 }
-        : positions[skill];
+        : skill === "follow_me"
+          ? { x: (base?.x ?? 0) + 1, y: base?.y ?? 0, z: 0 }
+          : positions[skill];
     bridge.injectIntention({
       kind: "task",
       confidence: 0.93,

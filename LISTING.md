@@ -7,7 +7,7 @@ Use this when uploading or seeding **NeuraRoboBridge** on [NeuraBeach](https://n
 | Field | Value |
 |-------|--------|
 | Title | NeuraRoboBridge |
-| Version | 0.3.4 |
+| Version | 0.3.5 |
 | Category | Research Utility |
 | License | MIT |
 | Language | TypeScript |

@@ -248,6 +248,28 @@ Use `robotBackend: "null"` when you only need to test BCI → safety → command
 
 ---
 
+## Local intention socket
+
+Node can accept the library's own intention JSON on a loopback WebSocket. This is not a robot or implant protocol, and opening the socket does not enable control.
+
+```ts
+import { NeuraRoboBridge } from "neurarobobridge";
+import { listenForIntentions } from "neurarobobridge/node";
+
+const bridge = new NeuraRoboBridge({
+  bciBackend: "manual",
+  robotBackend: "simulated-arm",
+});
+await bridge.connect();
+await bridge.enableControl();
+
+const socket = await listenForIntentions(bridge); // ws://127.0.0.1:8772/intentions
+// text frame: {"kind":"home","confidence":0.9}
+await socket.stop();
+```
+
+Each text frame is one object with `kind` and `confidence`. The reply is `{"ok":true,"id":"..."}` or `{"ok":false,"error":"..."}`. The same safety path as `injectIntention` still applies.
+
 ## Checklist
 
 - [ ] Implements full interface (`connect`, `disconnect`, `execute` / `onIntention`, …)  

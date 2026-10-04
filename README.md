@@ -260,6 +260,10 @@ new NeuraRoboBridge({
 // Optional Neurabridge glue (zero hard dependency)
 import { attachNeurabridge } from "neurarobobridge";
 attachNeurabridge(neuralBridgeInstance, bridge);
+
+// Optional local intention socket (Node only, loopback, does not enable control)
+import { listenForIntentions } from "neurarobobridge/node";
+const socket = await listenForIntentions(bridge); // ws://127.0.0.1:8772/intentions
 ```
 
 Built-in skills: `pick_object`, `place_object`, `hand_over`, `follow_me`, `go_to`, `open_door`, `wait`, `wave`.
@@ -328,7 +332,7 @@ npm run build
 import { NeuraRoboBridge } from "neurarobobridge";
 ```
 
-Version **0.3.5** · package name `neurarobobridge`.
+Version **0.3.6** · package name `neurarobobridge`.
 
 ---
 

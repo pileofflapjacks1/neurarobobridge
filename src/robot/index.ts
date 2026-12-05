@@ -9,3 +9,14 @@ export type { RobotBackendFactory } from "./RobotRegistry.js";
 export { SimulatedArmBackend } from "./SimulatedArmBackend.js";
 export { SimulatedHumanoidBackend } from "./SimulatedHumanoidBackend.js";
 export { NullRobotBackend } from "./NullRobotBackend.js";
+export {
+  Ros2TopicBackend,
+  MemoryRos2Client,
+  DEFAULT_ROS2_TOPICS,
+} from "./Ros2TopicBackend.js";
+export type {
+  Ros2Message,
+  Ros2Client,
+  Ros2TopicMap,
+  Ros2TopicBackendConfig,
+} from "./Ros2TopicBackend.js";

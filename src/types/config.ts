@@ -13,6 +13,8 @@ export type BciBackendId =
   | "recording"
   | "playback"
   | "manual"
+  | "lsl"
+  | "decoded-intent-stream"
   | (string & {});
 
 /** Built-in robot backend identifiers. */
@@ -20,7 +22,41 @@ export type RobotBackendId =
   | "simulated-arm"
   | "simulated-humanoid"
   | "null"
+  | "ros2-topics"
   | (string & {});
+
+/** LSL intention backend options (when bciBackend is "lsl"). */
+export interface LslBackendConfig {
+  /** Default confidence for bare markers. Default 0.85. */
+  defaultConfidence?: number;
+  /** Drop samples below this before SafetyEngine. Default 0. */
+  minConfidence?: number;
+  /** Logical stream name for logs / meta. */
+  streamName?: string;
+}
+
+/**
+ * Decoded intent / motor-cortex-shaped stream options
+ * (when bciBackend is "decoded-intent-stream").
+ */
+export interface DecodedIntentStreamConfigOptions {
+  minConfidence?: number;
+  sourceLabel?: string;
+}
+
+/** ROS 2 topic backend options (when robotBackend is "ros2-topics"). */
+export interface Ros2BackendConfig {
+  /** Override topic names. */
+  topics?: {
+    command?: string;
+    trajectory?: string;
+    gripper?: string;
+    navigate?: string;
+    stop?: string;
+    estop?: string;
+  };
+  frameId?: string;
+}
 
 /** BCI simulator configuration. */
 export interface BciSimulatorConfig {
@@ -156,10 +192,16 @@ export interface NeuraRoboBridgeConfig {
   policies?: PolicyConfig;
   /** BCI simulator options (when bciBackend is simulator). */
   bciSimulator?: BciSimulatorConfig;
+  /** LSL marker / decoded-intent options. */
+  lsl?: LslBackendConfig;
+  /** Motor-cortex-shaped decoded stream options. */
+  decodedIntentStream?: DecodedIntentStreamConfigOptions;
   /** Simulated arm options. */
   simulatedArm?: SimulatedArmConfig;
   /** Simulated humanoid options. */
   simulatedHumanoid?: SimulatedHumanoidConfig;
+  /** ROS 2 topic bridge options. */
+  ros2?: Ros2BackendConfig;
   /** Enable session recording. Default false. */
   recording?: boolean | RecordingConfig;
   /** Log level. Default "info". */

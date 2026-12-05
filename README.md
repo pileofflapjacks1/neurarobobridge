@@ -12,8 +12,9 @@ Applications and robot stacks should **never** talk directly to raw BCI hardware
 
 ![Architecture](./docs/assets/demo/architecture.svg)
 
-> **Simulator-first.** Primary backends today: **BCI Simulator** + **Simulated Robot** (arm / humanoid).  
-> There is **no real Neuralink access** and **no real commercial humanoid (e.g. Optimus) API**. Those surfaces are plugin-ready for later — we do not invent vendor protocols.
+> **Simulator-first.** Primary backends today: **BCI Simulator** + **Simulated Robot** (arm / humanoid), plus **LSL** / **decoded-intent-stream** (motor-cortex-shaped) and **ros2-topics** envelopes.  
+> There is **no real Neuralink access** and **no real commercial humanoid (e.g. Optimus) API**. Those surfaces are plugin-ready for later — we do not invent vendor protocols.  
+> Industry mapping: [`docs/bci-industry-watch.md`](./docs/bci-industry-watch.md) (Telepathy / CONVOY / motor-cortex API vision → our schemas).
 
 ### Safety & claims (read this)
 
@@ -215,12 +216,13 @@ npm run build:demo     # static build → demo/dist (Vercel output)
 ┌─────────────────────┐     ┌──────────────────────────┐     ┌─────────────────────┐
 │   BCI Input Side    │     │  Safety & Translation    │     │  Robot Output Side  │
 │  Simulator / Manual │────▶│  modes · watchdog · TTL  │────▶│  Simulated arm      │
-│  Playback           │     │  policies · skills       │     │  Simulated humanoid │
-│  Neurabridge adapt.│     │  confirm · e-stop        │     │  Null / future ROS  │
+│  Playback / LSL     │     │  policies · skill graphs │     │  Simulated humanoid │
+│  Decoded intent     │     │  world · confirm · e-stop│     │  ROS 2 topic bridge │
+│  Neurabridge adapt. │     │                          │     │  Null / plugins     │
 └─────────────────────┘     └──────────────────────────┘     └─────────────────────┘
 ```
 
-Docs: [`docs/architecture.md`](./docs/architecture.md) · [`docs/adding-backends.md`](./docs/adding-backends.md) · [`docs/skills-policies-neurabridge.md`](./docs/skills-policies-neurabridge.md)
+Docs: [`docs/architecture.md`](./docs/architecture.md) · [`docs/adding-backends.md`](./docs/adding-backends.md) · [`docs/skills-policies-neurabridge.md`](./docs/skills-policies-neurabridge.md) · [`docs/bci-industry-watch.md`](./docs/bci-industry-watch.md)
 
 ---
 
@@ -266,7 +268,13 @@ import { listenForIntentions } from "neurarobobridge/node";
 const socket = await listenForIntentions(bridge); // ws://127.0.0.1:8772/intentions
 ```
 
-Built-in skills: `pick_object`, `place_object`, `hand_over`, `follow_me`, `go_to`, `open_door`, `wait`, `wave`.
+Built-in skills: `pick_object`, `place_object`, `hand_over`, `follow_me`, `go_to`, `open_door`, `wait`, `wave`, `push_button`, `pour`, `pick_and_place` (composed).
+
+```ts
+bridge.setWorldContext({
+  objects: [{ id: "cup", label: "cup", position: { x: 0.3, y: 0.1, z: 0.25 }, affordances: ["grasp"] }],
+});
+```
 
 ### Timeouts & needs_help
 
@@ -332,7 +340,11 @@ npm run build
 import { NeuraRoboBridge } from "neurarobobridge";
 ```
 
-Version **0.3.6** · package name `neurarobobridge`.
+Version **0.4.0** · package name `neurarobobridge`.
+
+```bash
+npm run example:stream   # decoded intent → skills → ROS 2 envelopes
+```
 
 ---
 

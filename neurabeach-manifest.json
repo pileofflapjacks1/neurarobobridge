@@ -2,8 +2,8 @@
   "manifest_version": "1.0.0",
   "name": "neurarobobridge",
   "display_name": "NeuraRoboBridge",
-  "version": "0.3.6",
-  "description": "BCI-to-robot middleware: high-level neural intentions → safe robot commands. Simulator arm/humanoid, skill runtime, policy plugins, Neurabridge adapter. Computer-side / research only — not implant software.",
+  "version": "0.4.0",
+  "description": "BCI-to-robot middleware: intentions → safe robot commands. LSL + motor-cortex-shaped streams, skill graphs, ROS2 topic envelopes, simulators. Computer-side / research only — not implant software.",
   "safety_class": "research_only",
   "runtime": "library",
   "inputs": [
@@ -28,6 +28,6 @@
   "repository": "https://github.com/pileofflapjacks1/neurarobobridge",
   "suite_role": "middleware",
   "depends_on": [],
-  "adapter_maturity": "simulator_only",
+  "adapter_maturity": "plugin_ready",
   "banned_claims": true
 }

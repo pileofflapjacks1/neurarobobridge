@@ -25,11 +25,6 @@ import {
   type RobotBackend,
 } from "../robot/index.js";
 import { SessionRecorder } from "../recording/SessionRecorder.js";
-import {
-  buildBlackBox,
-  formatBlackBoxReport,
-  type SessionBlackBox,
-} from "../recording/blackBox.js";
 import { SimulatorBciBackend } from "../bci/SimulatorBciBackend.js";
 import { PlaybackBciBackend } from "../bci/PlaybackBciBackend.js";
 import { resolveScenario } from "../bci/scenarios.js";
@@ -42,7 +37,16 @@ import {
   getSkill,
   type ActiveSkill,
   type SkillDefinition,
+  type WorldContext,
 } from "../skills/index.js";
+import { emptyWorld } from "../skills/world.js";
+import {
+  buildBlackBox,
+  formatBlackBoxReport,
+  compareBlackBoxes,
+  type SessionBlackBox,
+  type BlackBoxDiff,
+} from "../recording/blackBox.js";
 import {
   PolicyEngine,
   createKeepOutZonesPolicy,
@@ -90,6 +94,7 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
   private capabilities: RobotCapabilities | null = null;
   private activeTask: ActiveTask | null = null;
   private confirmTimer: ReturnType<typeof setInterval> | null = null;
+  private world: WorldContext = emptyWorld();
 
   constructor(config: NeuraRoboBridgeConfig = {}) {
     super();
@@ -483,6 +488,42 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
     return formatBlackBoxReport(this.exportBlackBox(opts));
   }
 
+  /**
+   * Diff two black-box exports (command kinds, safety reasons, motion lines).
+   * Useful for regression / lab A-B runs.
+   */
+  compareBlackBox(a: SessionBlackBox, b: SessionBlackBox): BlackBoxDiff {
+    return compareBlackBoxes(a, b);
+  }
+
+  // ─── World context (skill planning) ──────────────────────
+
+  /** Replace the scene / affordance snapshot used by skill builders. */
+  setWorldContext(world: WorldContext): void {
+    this.world = {
+      objects: [...(world.objects ?? [])],
+      zones: world.zones ? [...world.zones] : undefined,
+      holdingObjectId: world.holdingObjectId,
+      meta: world.meta ? { ...world.meta } : undefined,
+    };
+  }
+
+  getWorldContext(): WorldContext {
+    return {
+      objects: [...this.world.objects],
+      zones: this.world.zones ? [...this.world.zones] : undefined,
+      holdingObjectId: this.world.holdingObjectId,
+      meta: this.world.meta ? { ...this.world.meta } : undefined,
+    };
+  }
+
+  /** Upsert a world object by id. */
+  upsertWorldObject(object: WorldContext["objects"][number]): void {
+    const idx = this.world.objects.findIndex((o) => o.id === object.id);
+    if (idx >= 0) this.world.objects[idx] = object;
+    else this.world.objects.push(object);
+  }
+
   getBciBackend(): BciBackend {
     return this.bci;
   }
@@ -757,6 +798,7 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
         params: command.task.params,
         robotState: this.robot.getState(),
         capabilities: this.capabilities,
+        world: this.world,
       });
 
       if (!started.ok) {

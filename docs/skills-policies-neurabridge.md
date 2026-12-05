@@ -16,7 +16,37 @@ bridge.injectIntention({
 });
 ```
 
-Built-in skills: `pick_object`, `place_object`, `hand_over`, `go_to`, `follow_me`, `open_door`, `wait`, `wave`.
+Built-in skills: `pick_object`, `place_object`, `hand_over`, `go_to`, `follow_me`, `open_door`, `wait`, `wave`, `push_button`, `pour`, `pick_and_place` (composed).
+
+### World context
+
+```ts
+bridge.setWorldContext({
+  objects: [
+    { id: "cup", label: "cup", position: { x: 0.3, y: 0.1, z: 0.25 }, affordances: ["grasp", "pour"] },
+  ],
+});
+```
+
+Skills resolve `target` labels against the world when `position` is omitted.
+
+### Composition
+
+```ts
+import { composeSkills, registerSkill } from "neurarobobridge";
+
+registerSkill(
+  composeSkills({
+    name: "press_then_wave",
+    description: "Press a button then wave",
+    requiresManipulation: true,
+    nodes: [
+      { skill: "push_button", target: "btn", idPrefix: "press" },
+      { skill: "wave", idPrefix: "wave" },
+    ],
+  })
+);
+```
 
 ### Lifecycle
 

@@ -14,6 +14,9 @@ export type TaskName =
   | "open_door"
   | "wait"
   | "wave"
+  | "push_button"
+  | "pour"
+  | "pick_and_place"
   | (string & {});
 
 export interface TaskPayload {

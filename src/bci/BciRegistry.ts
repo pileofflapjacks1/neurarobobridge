@@ -4,6 +4,8 @@ import type { Logger } from "../core/Logger.js";
 import { SimulatorBciBackend } from "./SimulatorBciBackend.js";
 import { PlaybackBciBackend } from "./PlaybackBciBackend.js";
 import { ManualBciBackend } from "./ManualBciBackend.js";
+import { LslIntentionBackend } from "./LslIntentionBackend.js";
+import { DecodedIntentStreamBackend } from "./DecodedIntentStreamBackend.js";
 
 export type BciBackendFactory = (
   config: NeuraRoboBridgeConfig,
@@ -63,6 +65,27 @@ export function registerBuiltinBciBackends(): void {
 
   registerBciBackend("playback", (config, log) => {
     return new PlaybackBciBackend(config, log);
+  });
+
+  registerBciBackend("lsl", (config, log) => {
+    return new LslIntentionBackend(
+      {
+        defaultConfidence: config.lsl?.defaultConfidence,
+        minConfidence: config.lsl?.minConfidence,
+        streamName: config.lsl?.streamName,
+      },
+      log
+    );
+  });
+
+  registerBciBackend("decoded-intent-stream", (config, log) => {
+    return new DecodedIntentStreamBackend(
+      {
+        minConfidence: config.decodedIntentStream?.minConfidence,
+        sourceLabel: config.decodedIntentStream?.sourceLabel,
+      },
+      log
+    );
   });
 }
 

@@ -36,6 +36,12 @@ export {
   SimulatorBciBackend,
   ManualBciBackend,
   PlaybackBciBackend,
+  LslIntentionBackend,
+  InMemoryLslTransport,
+  DecodedIntentStreamBackend,
+  parseMotorCortexSample,
+  DEFAULT_LSL_MARKER_MAP,
+  mapLslSampleToIntention,
   SCENARIOS,
   resolveScenario,
 } from "./bci/index.js";
@@ -44,6 +50,13 @@ export type {
   BciBackendStatus,
   BciBackendEvents,
   BciBackendFactory,
+  LslSample,
+  LslTransport,
+  LslIntentionBackendConfig,
+  DecodedIntentTransport,
+  DecodedIntentStreamConfig,
+  MotorCortexSample,
+  LslMarkerMap,
 } from "./bci/index.js";
 
 export {
@@ -54,19 +67,31 @@ export {
   SimulatedArmBackend,
   SimulatedHumanoidBackend,
   NullRobotBackend,
+  Ros2TopicBackend,
+  MemoryRos2Client,
+  DEFAULT_ROS2_TOPICS,
 } from "./robot/index.js";
 export type {
   RobotBackend,
   RobotBackendStatus,
   RobotBackendFactory,
+  Ros2Message,
+  Ros2Client,
+  Ros2TopicMap,
+  Ros2TopicBackendConfig,
 } from "./robot/index.js";
 
 export {
   SessionRecorder,
   buildBlackBox,
   formatBlackBoxReport,
+  compareBlackBoxes,
 } from "./recording/index.js";
-export type { SessionBlackBox, MotionExplanation } from "./recording/index.js";
+export type {
+  SessionBlackBox,
+  MotionExplanation,
+  BlackBoxDiff,
+} from "./recording/index.js";
 
 // Skills (shared autonomy)
 export {
@@ -86,6 +111,15 @@ export {
   openDoorSkill,
   waitSkill,
   waveSkill,
+  pushButtonSkill,
+  pourSkill,
+  composeSkills,
+  checkPreconditions,
+  pickAndPlaceSkill,
+  emptyWorld,
+  findWorldObject,
+  resolveTargetPosition,
+  hasAffordance,
 } from "./skills/index.js";
 export type {
   SkillStep,
@@ -97,6 +131,11 @@ export type {
   ActiveSkill,
   SkillRuntimeHandlers,
   SkillRuntimeOptions,
+  SkillPrecondition,
+  SkillGraphNode,
+  ComposeSkillsOptions,
+  WorldObject,
+  WorldContext,
 } from "./skills/index.js";
 
 // Policy plugins
@@ -107,12 +146,14 @@ export {
   createNoLocomotionWhileGraspingPolicy,
   createMaxSpeedByZonePolicy,
   createNoFreeMoveDuringSkillPolicy,
+  createHumanProximityPolicy,
 } from "./policy/index.js";
 export type {
   PolicyContext,
   PolicyResult,
   SafetyPolicy,
   Zone3,
+  ProximityCapsule,
 } from "./policy/index.js";
 
 // Golden scenarios (CI)
@@ -186,6 +227,7 @@ export type {
   SafetySeverity,
   SafetyEvent,
   SafetyConfig,
+  LatencySloConfig,
   SafetyStatus,
   BciBackendId,
   RobotBackendId,

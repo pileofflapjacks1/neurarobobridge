@@ -14,7 +14,16 @@ export type ScenarioExpectation =
   | { type: "feedback"; kind: string }
   | { type: "control"; enabled: boolean }
   | { type: "estop"; active: boolean }
-  | { type: "mode"; mode: string };
+  | { type: "mode"; mode: string }
+  /** Assert collected latency samples stay within budgets. */
+  | {
+      type: "latency";
+      maxGateMs?: number;
+      maxEndToEndMs?: number;
+      maxExecuteMs?: number;
+      /** Require at least N samples (default 1). */
+      minSamples?: number;
+    };
 
 export interface ScenarioStepDef {
   /** Human label for failures. */

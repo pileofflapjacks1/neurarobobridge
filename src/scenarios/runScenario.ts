@@ -24,6 +24,11 @@ interface Collector {
   control: boolean[];
   modes: string[];
   estop: boolean[];
+  latency: Array<{
+    gateMs: number;
+    executeMs?: number;
+    endToEndMs?: number;
+  }>;
   events: ScenarioTraceEvent[];
 }
 
@@ -37,6 +42,7 @@ function attachCollector(bridge: NeuraRoboBridge): Collector {
     control: [],
     modes: [],
     estop: [],
+    latency: [],
     events: [],
   };
   const t0 = Date.now();
@@ -77,6 +83,17 @@ function attachCollector(bridge: NeuraRoboBridge): Collector {
       c.estop.push(true);
       push("estop", "true");
     }
+  });
+  bridge.on("latency", (sample) => {
+    c.latency.push({
+      gateMs: sample.gateMs,
+      executeMs: sample.executeMs,
+      endToEndMs: sample.endToEndMs,
+    });
+    push(
+      "latency",
+      `gate=${sample.gateMs} exec=${sample.executeMs ?? "-"} e2e=${sample.endToEndMs ?? "-"}`
+    );
   });
 
   return c;
@@ -163,6 +180,41 @@ function checkExpect(
           );
         }
         break;
+      case "latency": {
+        const minSamples = exp.minSamples ?? 1;
+        if (c.latency.length < minSamples) {
+          errors.push(
+            `expected >=${minSamples} latency sample(s), got ${c.latency.length}`
+          );
+          break;
+        }
+        for (const s of c.latency) {
+          if (exp.maxGateMs !== undefined && s.gateMs > exp.maxGateMs) {
+            errors.push(
+              `latency gateMs ${s.gateMs} exceeded maxGateMs ${exp.maxGateMs}`
+            );
+          }
+          if (
+            exp.maxExecuteMs !== undefined &&
+            s.executeMs !== undefined &&
+            s.executeMs > exp.maxExecuteMs
+          ) {
+            errors.push(
+              `latency executeMs ${s.executeMs} exceeded maxExecuteMs ${exp.maxExecuteMs}`
+            );
+          }
+          if (
+            exp.maxEndToEndMs !== undefined &&
+            s.endToEndMs !== undefined &&
+            s.endToEndMs > exp.maxEndToEndMs
+          ) {
+            errors.push(
+              `latency endToEndMs ${s.endToEndMs} exceeded maxEndToEndMs ${exp.maxEndToEndMs}`
+            );
+          }
+        }
+        break;
+      }
       default:
         break;
     }
@@ -182,6 +234,7 @@ function resetCollector(c: Collector): void {
   c.control = [];
   c.modes = [];
   c.estop = [];
+  c.latency = [];
   c.events = [];
 }
 

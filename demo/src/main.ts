@@ -164,6 +164,9 @@ app.innerHTML = `
           <button type="button" id="btnLowConf" disabled>Low confidence (reject)</button>
           <button type="button" id="btnKeepOut" disabled>Keep-out goal (policy)</button>
         </div>
+        <div class="row">
+          <button type="button" id="btnNearHuman" disabled>Near human (proximity)</button>
+        </div>
         <p class="hint">
           Keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move ·
           <kbd>G</kbd> grasp · <kbd>R</kbd> release · <kbd>H</kbd> home ·
@@ -174,7 +177,8 @@ app.innerHTML = `
       <div class="section-gap">
         <h2>Status</h2>
         <div class="chip-row" id="chips"></div>
-        <div id="statusText" class="status-block" style="margin-top:0.6rem">Disconnected</div>
+        <div id="latencyText" class="status-block" style="margin-top:0.6rem">Latency: —</div>
+        <div id="statusText" class="status-block" style="margin-top:0.4rem">Disconnected</div>
       </div>
     </aside>
 
@@ -223,6 +227,8 @@ const btnSlower = $("#btnSlower") as HTMLButtonElement;
 const btnFaster = $("#btnFaster") as HTMLButtonElement;
 const btnLowConf = $("#btnLowConf") as HTMLButtonElement;
 const btnKeepOut = $("#btnKeepOut") as HTMLButtonElement;
+const btnNearHuman = $("#btnNearHuman") as HTMLButtonElement;
+const latencyText = $("#latencyText");
 const btnForceTimeout = $("#btnForceTimeout") as HTMLButtonElement;
 const btnExportJson = $("#btnExportJson") as HTMLButtonElement;
 const btnExportText = $("#btnExportText") as HTMLButtonElement;
@@ -275,6 +281,12 @@ function createBridge(): NeuraRoboBridge {
       defaultControlMode: "supervised",
       maxIntentionAgeMs: 2000,
       maxTaskAgeMs: 5000,
+      latencySlo: {
+        maxGateMs: 40,
+        maxEndToEndMs: 250,
+        emitFeedback: true,
+        emitSafetyEvent: false,
+      },
     },
     skills: {
       enabled: true,
@@ -290,6 +302,16 @@ function createBridge(): NeuraRoboBridge {
           id: "no-go-corner",
           min: { x: 0.55, y: 0.55, z: 0 },
           max: { x: 1.2, y: 1.2, z: 1.5 },
+        },
+      ],
+      humanProximity: [
+        {
+          id: "caregiver",
+          center: { x: 0.15, y: -0.35, z: 0.55 },
+          radius: 0.22,
+          minClearance: 0.12,
+          softRadius: 0.55,
+          maxSpeed: 0.28,
         },
       ],
       noFreeMoveDuringSkill: true,
@@ -422,7 +444,16 @@ function wireBridge(b: NeuraRoboBridge): void {
       log(`needs_help: ${f.message}`, "tag-err");
       return;
     }
+    if (f.kind === "latency") {
+      log(`latency SLO: ${f.message}`, "tag-warn");
+      return;
+    }
     if (f.kind !== "task_progress") log(`feedback ${f.kind}: ${f.message}`, "tag-skill");
+  });
+  b.on("latency", (s) => {
+    const e2e = s.endToEndMs !== undefined ? `${s.endToEndMs}ms e2e` : "—";
+    const exec = s.executeMs !== undefined ? `${s.executeMs}ms exec` : "—";
+    latencyText.textContent = `Latency: gate ${s.gateMs}ms · ${exec} · ${e2e}`;
   });
   b.on("error", (e) => log(`error ${e.context}: ${e.error.message}`, "tag-err"));
 }
@@ -470,6 +501,7 @@ function refreshUi(): void {
   btnFaster.disabled = !connected;
   btnLowConf.disabled = !connected;
   btnKeepOut.disabled = !connected;
+  btnNearHuman.disabled = !connected;
   btnForceTimeout.disabled = !connected || !enabled;
   btnExportJson.disabled = !connected;
   btnExportText.disabled = !connected;
@@ -767,6 +799,15 @@ btnKeepOut.onclick = () => {
     confidence: 0.95,
     payload: { target: { x: 0.7, y: 0.7, z: 0.4 } },
   });
+};
+
+btnNearHuman.onclick = () => {
+  bridge.injectIntention({
+    kind: "move",
+    confidence: 0.95,
+    payload: { target: { x: 0.15, y: -0.35, z: 0.55 } },
+  });
+  log("Intentional goal into caregiver proximity capsule", "tag-warn");
 };
 
 btnForceTimeout.onclick = () => {

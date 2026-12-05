@@ -4,9 +4,10 @@
 
 import type { SkillDefinition, SkillContext, SkillStep } from "./types.js";
 import type { Vec3 } from "../types/intention.js";
+import { resolveTargetPosition } from "./world.js";
 
 function pos(ctx: SkillContext, fallback: Vec3): Vec3 {
-  return ctx.position ?? fallback;
+  return resolveTargetPosition(ctx.world, ctx.target, ctx.position, fallback);
 }
 
 function speed(ctx: SkillContext, base = 0.5): number {
@@ -291,6 +292,90 @@ export const waveSkill: SkillDefinition = {
   },
 };
 
+export const pushButtonSkill: SkillDefinition = {
+  name: "push_button",
+  description: "Approach and press a button / switch",
+  requiresManipulation: true,
+  build(ctx): SkillStep[] {
+    const target = pos(ctx, { x: 0.4, y: 0, z: 0.5 });
+    const approach = { ...target, z: target.z + 0.08 };
+    const press = { ...target, x: target.x + 0.02 };
+    const s = speed(ctx, 0.4);
+    return [
+      {
+        id: "approach_button",
+        label: "Approach button",
+        command: {
+          kind: "move_to",
+          pose: { position: approach },
+          speed: s,
+        },
+      },
+      {
+        id: "press",
+        label: "Press",
+        delayMs: 200,
+        command: {
+          kind: "move_to",
+          pose: { position: press },
+          speed: s * 0.5,
+        },
+      },
+      {
+        id: "retreat_button",
+        label: "Retreat",
+        delayMs: 180,
+        command: {
+          kind: "move_to",
+          pose: { position: approach },
+          speed: s,
+        },
+      },
+    ];
+  },
+};
+
+export const pourSkill: SkillDefinition = {
+  name: "pour",
+  description: "Tilt to pour (abstracted; assumes already holding)",
+  requiresManipulation: true,
+  build(ctx): SkillStep[] {
+    const spout = pos(ctx, { x: 0.3, y: 0.1, z: 0.4 });
+    const s = speed(ctx, 0.35);
+    return [
+      {
+        id: "align_pour",
+        label: "Align over vessel",
+        command: {
+          kind: "move_to",
+          pose: { position: spout },
+          speed: s,
+        },
+      },
+      {
+        id: "tilt",
+        label: "Tilt pour",
+        delayMs: 300,
+        command: {
+          kind: "move_delta",
+          pose: { position: { x: 0, y: 0.05, z: -0.02 } },
+          speed: s * 0.5,
+        },
+      },
+      {
+        id: "untilt",
+        label: "Return upright",
+        delayMs: 400,
+        command: {
+          kind: "move_delta",
+          pose: { position: { x: 0, y: -0.05, z: 0.02 } },
+          speed: s * 0.5,
+        },
+      },
+    ];
+  },
+};
+
 export const BUILTIN_SKILLS: SkillDefinition[] = [
   pickObjectSkill,
   placeObjectSkill,
@@ -300,4 +385,6 @@ export const BUILTIN_SKILLS: SkillDefinition[] = [
   openDoorSkill,
   waitSkill,
   waveSkill,
+  pushButtonSkill,
+  pourSkill,
 ];

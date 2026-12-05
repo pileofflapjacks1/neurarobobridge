@@ -16,7 +16,37 @@ bridge.injectIntention({
 });
 ```
 
-Built-in skills: `pick_object`, `place_object`, `hand_over`, `go_to`, `follow_me`, `open_door`, `wait`, `wave`.
+Built-in skills: `pick_object`, `place_object`, `hand_over`, `go_to`, `follow_me`, `open_door`, `wait`, `wave`, `push_button`, `pour`, `pick_and_place` (composed).
+
+### World context
+
+```ts
+bridge.setWorldContext({
+  objects: [
+    { id: "cup", label: "cup", position: { x: 0.3, y: 0.1, z: 0.25 }, affordances: ["grasp", "pour"] },
+  ],
+});
+```
+
+Skills resolve `target` labels against the world when `position` is omitted.
+
+### Composition
+
+```ts
+import { composeSkills, registerSkill } from "neurarobobridge";
+
+registerSkill(
+  composeSkills({
+    name: "press_then_wave",
+    description: "Press a button then wave",
+    requiresManipulation: true,
+    nodes: [
+      { skill: "push_button", target: "btn", idPrefix: "press" },
+      { skill: "wave", idPrefix: "wave" },
+    ],
+  })
+);
+```
 
 ### Lifecycle
 
@@ -89,7 +119,7 @@ npm run test:scenarios   # scenarios only
 
 Built-in pack (`GOLDEN_SCENARIOS`): control-disabled, low confidence, keep-out policy,
 accepted move, e-stop latch, stale TTL, pick skill success, step timeout → needs_help,
-cancel skill, navigate capability mismatch.
+cancel skill, navigate capability mismatch, human proximity block, latency SLO.
 
 ```ts
 import { runGoldenScenario, getGoldenScenario } from "neurarobobridge";
@@ -126,6 +156,19 @@ const bridge = new NeuraRoboBridge({
     ],
     noLocomotionWhileGrasping: true,
     noFreeMoveDuringSkill: true,
+    humanProximity: [
+      {
+        id: "caregiver",
+        center: { x: 0.2, y: -0.3, z: 0.5 },
+        radius: 0.25,
+        minClearance: 0.15,
+        softRadius: 0.6,
+        maxSpeed: 0.3,
+      },
+    ],
+  },
+  safety: {
+    latencySlo: { maxGateMs: 40, maxEndToEndMs: 200 },
   },
 });
 ```
@@ -139,6 +182,7 @@ const bridge = new NeuraRoboBridge({
 | `createMaxSpeedByZonePolicy` | Clamp `command.speed` in zones |
 | `createNoLocomotionWhileGraspingPolicy` | Block navigate/go_to while holding |
 | `createNoFreeMoveDuringSkillPolicy` | Block free `move` during active skill |
+| `createHumanProximityPolicy` | Hard-block goals in human capsules; soft speed clamp |
 
 ### Custom policy
 

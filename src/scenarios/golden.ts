@@ -467,6 +467,85 @@ export const GOLDEN_SCENARIOS: GoldenScenario[] = [
       },
     ],
   },
+  {
+    id: "human-proximity-blocks-goal",
+    title: "Human proximity policy blocks close goals",
+    description: "Goals inside a proximity capsule are rejected.",
+    config: {
+      bciBackend: "manual",
+      robotBackend: "null",
+      logLevel: "silent",
+      safety: {
+        minCommandIntervalMs: 0,
+        watchdogTimeoutMs: 0,
+        maxIntentionAgeMs: 60_000,
+      },
+      skills: { enabled: false },
+      policies: {
+        noFreeMoveDuringSkill: false,
+        humanProximity: [
+          {
+            id: "caregiver",
+            center: { x: 0.4, y: 0, z: 0.5 },
+            radius: 0.25,
+            minClearance: 0.1,
+          },
+        ],
+      },
+    },
+    steps: [
+      { name: "connect", action: "connect" },
+      { name: "enable", action: "enableControl" },
+      {
+        name: "move into human",
+        inject: {
+          kind: "move",
+          confidence: 0.95,
+          payload: { target: { x: 0.4, y: 0, z: 0.5 } },
+        },
+        expect: [
+          { type: "rejected" },
+          { type: "safety", reason: "policy_violation" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "accepted-move-meets-latency-slo",
+    title: "Accepted move meets latency SLO",
+    description: "Gate latency for a null-backend move stays under budget.",
+    config: {
+      bciBackend: "manual",
+      robotBackend: "null",
+      logLevel: "silent",
+      safety: {
+        minCommandIntervalMs: 0,
+        watchdogTimeoutMs: 0,
+        maxIntentionAgeMs: 60_000,
+        latencySlo: {
+          maxGateMs: 50,
+          maxEndToEndMs: 100,
+          emitFeedback: false,
+          emitSafetyEvent: false,
+        },
+      },
+      skills: { enabled: false },
+      policies: { noFreeMoveDuringSkill: false },
+    },
+    steps: [
+      { name: "connect", action: "connect" },
+      { name: "enable", action: "enableControl" },
+      {
+        name: "home with latency budget",
+        inject: { kind: "home", confidence: 0.95 },
+        settleMs: 40,
+        expect: [
+          { type: "command", kind: "home" },
+          { type: "latency", maxGateMs: 50, maxEndToEndMs: 100, minSamples: 1 },
+        ],
+      },
+    ],
+  },
 ];
 
 export function getGoldenScenario(id: string): GoldenScenario | undefined {

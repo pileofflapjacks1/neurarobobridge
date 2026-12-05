@@ -15,6 +15,8 @@ TypeScript **BCI → robot** middleware: high-level neural intentions → **safe
 - Default under uncertainty: **do not move**
 - Explicit control enable, e-stop, watchdog, confirm for high-risk tasks
 - Simulator-first; do not invent real Optimus/Neuralink vendor protocols
+- Prefer mapping future vendor streams into `MotorCortexSample` / `decoded-intent-stream` or `lsl`
+- When public BCI news lands, update `docs/bci-industry-watch.md` and schemas — never claim implant connectivity
 - `banned_claims: true` in `neurabeach-manifest.json` — keep it
 
 ## Boundaries

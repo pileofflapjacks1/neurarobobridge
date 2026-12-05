@@ -1,6 +1,7 @@
 import type { SkillDefinition } from "./types.js";
 import type { TaskName } from "../types/task.js";
 import { BUILTIN_SKILLS } from "./builtinSkills.js";
+import { pickAndPlaceSkill } from "./compose.js";
 
 const registry = new Map<string, SkillDefinition>();
 
@@ -23,6 +24,10 @@ export function listSkills(): SkillDefinition[] {
 export function registerBuiltinSkills(): void {
   for (const s of BUILTIN_SKILLS) {
     if (!registry.has(s.name)) registerSkill(s);
+  }
+  // Composed after leaf skills exist (avoids circular init with composeSkills)
+  if (!registry.has("pick_and_place")) {
+    registerSkill(pickAndPlaceSkill());
   }
 }
 

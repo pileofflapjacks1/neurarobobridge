@@ -2,6 +2,60 @@
 
 NeuraRoboBridge is built so new BCI sources and robot platforms can be added **without changing application code**. Apps keep using `NeuraRoboBridge`; you register a backend and select it by id.
 
+## Built-in BCI backends (v0.4+)
+
+| Id | Role |
+|----|------|
+| `simulator` | Scenario / auto intention generator |
+| `manual` | `inject()` only |
+| `playback` / `recording` | Replay session intentions |
+| `lsl` | Lab Streaming Layer markers / JSON (in-memory transport by default) |
+| `decoded-intent-stream` | Motor-cortex-shaped decoded samples (`handGoal`, velocity, click, grasp) |
+
+### LSL (research EEG / MI stacks)
+
+```ts
+import {
+  NeuraRoboBridge,
+  LslIntentionBackend,
+  InMemoryLslTransport,
+} from "neurarobobridge";
+
+const transport = new InMemoryLslTransport("NRBIntentions");
+const bci = new LslIntentionBackend({ transport });
+
+const bridge = new NeuraRoboBridge({
+  backends: { bci },
+  robotBackend: "simulated-arm",
+});
+
+await bridge.connect();
+await bridge.enableControl();
+transport.emit("MI_LEFT");
+transport.emit("GRASP:0.9");
+transport.emit(JSON.stringify({ confidence: 0.9, handGoal: { x: 0.3, y: 0, z: 0.4 } }));
+```
+
+Wire a real pylsl / BrainFlow outlet in a **separate** Node process that pushes markers into `InMemoryLslTransport` or a custom `LslTransport` — keep native LSL deps out of core.
+
+### Decoded intent / motor-cortex shape
+
+Anticipates a future vendor **computer-side** “API for the motor cortex” (shared hand decoder). Not a Neuralink connection.
+
+```ts
+import { DecodedIntentStreamBackend, NeuraRoboBridge } from "neurarobobridge";
+
+const bci = new DecodedIntentStreamBackend();
+const bridge = new NeuraRoboBridge({ backends: { bci }, robotBackend: "simulated-arm" });
+await bridge.connect();
+await bridge.enableControl();
+
+bci.pushSample({ confidence: 0.91, handGoal: { x: 0.25, y: 0.1, z: 0.35 } });
+bci.pushSample({ confidence: 0.9, click: true });
+```
+
+Industry context: [`docs/bci-industry-watch.md`](./bci-industry-watch.md).
+
 ## Adding a BCI backend
 
 ### 1. Implement `BciBackend`
@@ -93,11 +147,36 @@ const bridge = new NeuraRoboBridge({
 
 ### Future hardware note
 
-When high-bandwidth implants (Neuralink-class and competitors) ship developer APIs, implement them as separate packages that depend on `neurarobobridge` and call `registerBciBackend`. Do not invent fake vendor protocols in core.
+When high-bandwidth implants (Neuralink-class and competitors) ship developer APIs, implement them as separate packages that depend on `neurarobobridge` and call `registerBciBackend`. Prefer mapping into `MotorCortexSample` / `DecodedIntentStreamBackend`. Do not invent fake vendor protocols in core.
 
 ---
 
 ## Adding a robot backend
+
+### Built-in robot backends
+
+| Id | Role |
+|----|------|
+| `simulated-arm` | Approximate 6-DOF arm |
+| `simulated-humanoid` | Base + arm-ish humanoid |
+| `null` | Swallow commands (tests) |
+| `ros2-topics` | Publish ROS 2–shaped envelopes (no rclnodejs dep) |
+
+### ROS 2 topic bridge
+
+```ts
+import { NeuraRoboBridge, Ros2TopicBackend, MemoryRos2Client } from "neurarobobridge";
+
+const client = new MemoryRos2Client(); // swap for rclnodejs / rosbridge adapter
+const robot = new Ros2TopicBackend({ client });
+
+const bridge = new NeuraRoboBridge({
+  bciBackend: "manual",
+  backends: { robot },
+});
+```
+
+Default topics: `/nrb/robot_command`, `/nrb/arm_trajectory`, `/nrb/gripper_cmd`, `/nrb/navigate_goal`, `/nrb/stop`, `/nrb/estop`.
 
 ### 1. Implement `RobotBackend`
 
@@ -198,12 +277,12 @@ const bridge = new NeuraRoboBridge({
 });
 ```
 
-### ROS 2 sketch (future)
+### ROS 2 sketch (production)
 
-A ROS 2 backend would typically:
+A production ROS 2 backend would typically:
 
 1. Create a node and publishers for trajectory / gripper topics.  
-2. Map `RobotCommand` → trajectory messages.  
+2. Map `RobotCommand` → trajectory messages (start from `Ros2TopicBackend` envelopes).  
 3. Subscribe to `/joint_states` (or equivalent) and map into `RobotState`.  
 4. Bind `emergencyStop()` to a stop topic or service.
 

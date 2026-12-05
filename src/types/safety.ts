@@ -27,7 +27,22 @@ export type SafetyReason =
   | "confirm_timeout"
   | "confirm_required"
   | "policy_violation"
-  | "skill_error";
+  | "skill_error"
+  | "latency_slo";
+
+/** Pipeline latency budgets (ms). Checked after each latency sample. */
+export interface LatencySloConfig {
+  /** Max intention → safety decision (gateMs). */
+  maxGateMs?: number;
+  /** Max intention → execute done (endToEndMs). */
+  maxEndToEndMs?: number;
+  /** Max safety accept → execute return (executeMs). */
+  maxExecuteMs?: number;
+  /** Emit feedback when a budget is exceeded. Default true. */
+  emitFeedback?: boolean;
+  /** Emit safetyEvent when a budget is exceeded. Default true. */
+  emitSafetyEvent?: boolean;
+}
 
 /** Severity of a safety intervention. */
 export type SafetySeverity = "info" | "warning" | "critical";
@@ -69,6 +84,8 @@ export interface SafetyConfig {
   jointLimits?: JointLimits[];
   /** Max end-effector speed scale override (0–1). */
   maxSpeed?: number;
+  /** Optional latency SLOs for lab / CI budgets. */
+  latencySlo?: LatencySloConfig;
   /** If true, block all motion when quality is unknown. Default false. */
   requireQuality?: boolean;
   /** Allowed intention kinds; others rejected. Default: all known. */

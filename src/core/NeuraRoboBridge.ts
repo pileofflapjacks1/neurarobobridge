@@ -54,6 +54,7 @@ import {
   createNoLocomotionWhileGraspingPolicy,
   createMaxSpeedByZonePolicy,
   createNoFreeMoveDuringSkillPolicy,
+  createHumanProximityPolicy,
   type SafetyPolicy,
 } from "../policy/index.js";
 import type { NeuraRoboBridgeConfig, ScenarioStep } from "../types/config.js";
@@ -949,7 +950,7 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
           endToEndMs: Date.now() - intention.timestamp,
           timestamp: Date.now(),
         };
-        this.emit("latency", sample);
+        this.emitLatencySample(sample);
       }
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
@@ -989,6 +990,9 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
       cfg.noFreeMoveDuringSkill ?? this.config.skills?.enabled !== false;
     if (noFree) {
       engine.add(createNoFreeMoveDuringSkillPolicy());
+    }
+    if (cfg.humanProximity?.length) {
+      engine.add(createHumanProximityPolicy(cfg.humanProximity));
     }
     for (const p of cfg.policies ?? []) {
       engine.add(p);
@@ -1186,11 +1190,73 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
     intention: NeuralIntention,
     gateMs: number
   ): void {
-    this.emit("latency", {
+    this.emitLatencySample({
       intentionId: intention.id,
       gateMs,
       timestamp: Date.now(),
     });
+  }
+
+  private emitLatencySample(sample: LatencySample): void {
+    this.emit("latency", sample);
+    this.checkLatencySlo(sample);
+  }
+
+  /** Emit feedback / safetyEvent when configured latency budgets are exceeded. */
+  private checkLatencySlo(sample: LatencySample): void {
+    const slo = this.config.safety?.latencySlo;
+    if (!slo) return;
+
+    const breaches: string[] = [];
+    if (slo.maxGateMs !== undefined && sample.gateMs > slo.maxGateMs) {
+      breaches.push(`gateMs ${sample.gateMs} > ${slo.maxGateMs}`);
+    }
+    if (
+      slo.maxExecuteMs !== undefined &&
+      sample.executeMs !== undefined &&
+      sample.executeMs > slo.maxExecuteMs
+    ) {
+      breaches.push(`executeMs ${sample.executeMs} > ${slo.maxExecuteMs}`);
+    }
+    if (
+      slo.maxEndToEndMs !== undefined &&
+      sample.endToEndMs !== undefined &&
+      sample.endToEndMs > slo.maxEndToEndMs
+    ) {
+      breaches.push(`endToEndMs ${sample.endToEndMs} > ${slo.maxEndToEndMs}`);
+    }
+    if (!breaches.length) return;
+
+    const message = `Latency SLO breach: ${breaches.join("; ")}`;
+    if (slo.emitSafetyEvent !== false) {
+      const event = this.safety.record(
+        "latency_slo",
+        "warning",
+        message,
+        sample.intentionId,
+        undefined,
+        {
+          gateMs: sample.gateMs,
+          executeMs: sample.executeMs,
+          endToEndMs: sample.endToEndMs,
+          slo,
+        }
+      );
+      this.emitSafety(event);
+    }
+    if (slo.emitFeedback !== false) {
+      this.emitFeedback({
+        kind: "latency",
+        message,
+        intentionId: sample.intentionId,
+        severity: "warning",
+        meta: {
+          gateMs: sample.gateMs,
+          executeMs: sample.executeMs,
+          endToEndMs: sample.endToEndMs,
+        },
+      });
+    }
   }
 
   private assertAlive(): void {

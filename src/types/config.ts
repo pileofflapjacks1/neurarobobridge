@@ -4,7 +4,7 @@
 
 import type { SafetyConfig } from "./safety.js";
 import type { WorkspaceLimits, JointLimits } from "./robot.js";
-import type { SafetyPolicy, Zone3 } from "../policy/types.js";
+import type { SafetyPolicy, Zone3, ProximityCapsule } from "../policy/types.js";
 import type { SkillDefinition } from "../skills/types.js";
 
 /** Built-in BCI backend identifiers. */
@@ -174,6 +174,8 @@ export interface PolicyConfig {
   noLocomotionWhileGrasping?: boolean;
   /** Block free move while a skill is running. Default true when skills enabled. */
   noFreeMoveDuringSkill?: boolean;
+  /** Human / obstacle proximity capsules (hard block + soft speed clamp). */
+  humanProximity?: ProximityCapsule[];
 }
 
 /**

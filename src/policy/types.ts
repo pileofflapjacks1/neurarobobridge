@@ -53,3 +53,27 @@ export interface Zone3 {
   /** Optional max speed scale inside this zone (0–1). */
   maxSpeed?: number;
 }
+
+/**
+ * Spherical human / obstacle proxy for proximity policies.
+ * Sim-first stand-in for collision capsules around people.
+ */
+export interface ProximityCapsule {
+  id: string;
+  /** Center of the human / obstacle proxy (meters). */
+  center: Vec3;
+  /** Hard body radius (meters). Default 0.3. */
+  radius?: number;
+  /**
+   * Extra clearance beyond radius that hard-blocks goals.
+   * Effective hard distance = radius + minClearance. Default 0.15.
+   */
+  minClearance?: number;
+  /**
+   * Soft radius from center; inside this shell (but outside hard),
+   * motion is allowed with optional speed clamp.
+   */
+  softRadius?: number;
+  /** Max speed scale when inside soft shell (0–1). Default 0.25. */
+  maxSpeed?: number;
+}

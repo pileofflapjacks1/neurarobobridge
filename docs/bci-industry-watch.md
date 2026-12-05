@@ -5,6 +5,13 @@ We track public updates so the middleware stays ready for a future **computer-si
 
 Last reviewed: **2026-12-05 (America/Los_Angeles)**.
 
+## Assistive-arm safety follow-ups (v0.4.1)
+
+CONVOY-style robotic arm control near caregivers motivates:
+
+- **Human proximity capsules** (`policies.humanProximity`) — hard block + soft speed clamp
+- **Latency SLOs** (`safety.latencySlo`) — gate / execute / end-to-end budgets with feedback + golden CI checks
+
 ## What changed in public BCI (2025–2026)
 
 | Signal | Source (public) | Implication for this repo |

@@ -146,12 +146,14 @@ export {
   createNoLocomotionWhileGraspingPolicy,
   createMaxSpeedByZonePolicy,
   createNoFreeMoveDuringSkillPolicy,
+  createHumanProximityPolicy,
 } from "./policy/index.js";
 export type {
   PolicyContext,
   PolicyResult,
   SafetyPolicy,
   Zone3,
+  ProximityCapsule,
 } from "./policy/index.js";
 
 // Golden scenarios (CI)
@@ -225,6 +227,7 @@ export type {
   SafetySeverity,
   SafetyEvent,
   SafetyConfig,
+  LatencySloConfig,
   SafetyStatus,
   BciBackendId,
   RobotBackendId,

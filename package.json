@@ -63,9 +63,11 @@
     "example:humanoid": "tsx examples/vanilla/humanoid-tasks.ts",
     "example:skills": "tsx examples/vanilla/skills-and-policies.ts",
     "example:stream": "tsx examples/vanilla/decoded-stream-and-ros2.ts",
-    "prepublishOnly": "npm run build && npm test"
+    "prepublishOnly": "npm run build && npm test",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^22.10.0",
     "tsup": "^8.3.5",
     "tsx": "^4.19.2",

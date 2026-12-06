@@ -234,6 +234,7 @@ export class SafetyEngine {
       kind: "stop",
       timestamp: Date.now(),
       forced: true,
+      failsafe: "watchdog",
       priority: "stop",
     };
     this.log?.error("FAIL-SAFE STOP:", reason);

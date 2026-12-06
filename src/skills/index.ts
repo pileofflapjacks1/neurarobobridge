@@ -32,6 +32,13 @@ export {
   pourSkill,
 } from "./builtinSkills.js";
 export {
+  DRONE_SKILLS,
+  takeOffSkill,
+  landSkill,
+  hoverSkill,
+  returnHomeSkill,
+} from "./droneSkills.js";
+export {
   composeSkills,
   checkPreconditions,
   pickAndPlaceSkill,

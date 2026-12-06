@@ -66,6 +66,12 @@ export interface RobotCommand {
   timestamp: number;
   /** True if this command was force-injected (e.g. e-stop). */
   forced?: boolean;
+  /**
+   * Set when the command comes from a fail-safe path (watchdog), not a person.
+   * Backends that cannot stop in place (drones) use it to pick a safe
+   * behaviour: hover, then land under control.
+   */
+  failsafe?: "watchdog";
   /** Priority band for logging / arbitration audit. */
   priority?: string;
 }

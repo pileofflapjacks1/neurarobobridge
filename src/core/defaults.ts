@@ -22,7 +22,19 @@ export const DEFAULT_CONFIRM_TASKS = [
   "hand_over",
   "follow_me",
   "go_to",
+  // Drone: leaving the ground is high-risk.
+  "take_off",
 ];
+
+/**
+ * Outer sanity box for drone move targets. The drone policies (geofence,
+ * altitude) reject bad goals; this only stops the arm-sized default
+ * workspace from clamping drone targets.
+ */
+export const DEFAULT_DRONE_WORKSPACE: WorkspaceLimits = {
+  min: { x: -100, y: -100, z: 0 },
+  max: { x: 100, y: 100, z: 120 },
+};
 
 export const DEFAULT_SAFETY: Required<
   Pick<
@@ -118,7 +130,13 @@ export function resolveConfig(
   return {
     bciBackend: partial.bciBackend ?? "simulator",
     robotBackend: partial.robotBackend ?? "simulated-arm",
-    safety: { ...DEFAULT_SAFETY, ...partial.safety },
+    safety: {
+      ...DEFAULT_SAFETY,
+      ...(partial.robotBackend === "simulated-drone"
+        ? { workspaceLimits: DEFAULT_DRONE_WORKSPACE }
+        : {}),
+      ...partial.safety,
+    },
     skills: {
       enabled: partial.skills?.enabled ?? true,
       defaultStepDelayMs: partial.skills?.defaultStepDelayMs ?? 120,
@@ -133,6 +151,7 @@ export function resolveConfig(
     bciSimulator: { ...DEFAULT_BCI_SIMULATOR, ...partial.bciSimulator },
     simulatedArm: { ...DEFAULT_SIMULATED_ARM, ...partial.simulatedArm },
     simulatedHumanoid: partial.simulatedHumanoid ?? {},
+    simulatedDrone: partial.simulatedDrone ?? {},
     recording: partial.recording ?? false,
     logLevel: partial.debug ? "debug" : (partial.logLevel ?? "info"),
     debug: partial.debug ?? false,

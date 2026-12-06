@@ -13,6 +13,8 @@ import {
   baseToWorld,
   basePoseOf,
   type RobotState,
+  type DroneTelemetry,
+  type SimulatedDroneBackend,
   type ActiveSkill,
   type ControlMode,
   type PendingConfirmation,
@@ -22,7 +24,7 @@ import {
   type Zone3,
   type Ros2Message,
 } from "neurarobobridge";
-import { RobotViz, type VizContext, type VizMode } from "./viz";
+import { RobotViz, type DroneEnvelope, type VizContext, type VizMode } from "./viz";
 import { IntentTelemetry, type ChainStep, type Ros2Line } from "./telemetry";
 import "./styles.css";
 
@@ -118,6 +120,7 @@ app.innerHTML = `
         <div class="row">
           <button id="btnArm" class="active" type="button">Simulated arm</button>
           <button id="btnHumanoid" type="button">Simulated humanoid</button>
+          <button id="btnDrone" type="button">Simulated drone</button>
         </div>
         <p class="hint">Switching robot reconnects the bridge (control resets).</p>
       </div>
@@ -133,13 +136,34 @@ app.innerHTML = `
 
       <div class="section-gap">
         <h2>Skills (shared autonomy)</h2>
-        <div class="row">
+        <div id="droneControls" hidden>
+          <div class="row">
+            <button type="button" class="drone-cmd" data-drone="arm" disabled>Arm</button>
+            <button type="button" class="drone-cmd" data-drone="take_off" disabled>Take off</button>
+            <button type="button" class="drone-cmd" data-drone="land" disabled>Land</button>
+            <button type="button" class="drone-cmd" data-drone="disarm" disabled>Disarm</button>
+          </div>
+          <div class="row">
+            <button type="button" class="drone-cmd" data-drone="go_to" disabled>Waypoint</button>
+            <button type="button" class="drone-cmd" data-drone="hover" disabled>Hover</button>
+            <button type="button" class="drone-cmd" data-drone="return_home" disabled>Return home</button>
+            <button type="button" class="drone-cmd" data-drone="battery" disabled>Low battery (sim)</button>
+          </div>
+          <p class="hint">
+            Arm, then Take off: it waits for confirm, climbs to 1.5 m and hovers. Waypoint flies between two
+            goals at the current altitude (confirm). ↑/↓ climb and descend; the other arrows fly 0.4 m.
+            The envelope rejects goals above the 3 m ceiling, below the 0.5 m floor, outside the cage,
+            through the tree's 3D keep-out volume, or within reach of the operator.
+            E-stop and low battery hover, then land. Simulated quadrotor — no real flight controller.
+          </p>
+        </div>
+        <div class="row manip-skills">
           <button type="button" class="skill" data-skill="pick_object" disabled>Pick object</button>
           <button type="button" class="skill" data-skill="place_object" disabled>Place</button>
           <button type="button" class="skill" data-skill="wave" disabled>Wave</button>
           <button type="button" class="skill" data-skill="home" data-kind="home" disabled>Home</button>
         </div>
-        <div class="row">
+        <div class="row manip-skills">
           <button type="button" class="skill" data-skill="${CHAIN_SKILL}" disabled>Pick → place → wave (chain)</button>
         </div>
         <div id="humanoidSkills" hidden>
@@ -261,6 +285,8 @@ const btnEstop = $("#btnEstop") as HTMLButtonElement;
 const btnClear = $("#btnClear") as HTMLButtonElement;
 const btnArm = $("#btnArm") as HTMLButtonElement;
 const btnHumanoid = $("#btnHumanoid") as HTMLButtonElement;
+const btnDrone = $("#btnDrone") as HTMLButtonElement;
+const droneControls = $("#droneControls");
 const btnCancel = $("#btnCancel") as HTMLButtonElement;
 const btnSlower = $("#btnSlower") as HTMLButtonElement;
 const btnFaster = $("#btnFaster") as HTMLButtonElement;
@@ -299,7 +325,22 @@ function $<T extends HTMLElement = HTMLElement>(sel: string): T {
  * The arm's caregiver sits inside its reach so the policy has something to do.
  * The humanoid's stands clear of its start pose, the Go to goals, and the operator.
  */
-function humanProximityFor(backend: "simulated-arm" | "simulated-humanoid"): ProximityCapsule[] {
+type DemoBackend = "simulated-arm" | "simulated-humanoid" | "simulated-drone";
+
+function humanProximityFor(backend: DemoBackend): ProximityCapsule[] {
+  if (backend === "simulated-drone") {
+    // Flight paths must clear the operator by a full meter (drone humanClearance).
+    return [
+      {
+        id: "operator",
+        center: { x: -2.0, y: -0.3, z: 0.9 },
+        radius: 0.3,
+        minClearance: DRONE_ENVELOPE.humanClearance,
+        softRadius: 0.3 + DRONE_ENVELOPE.humanClearance + 0.5,
+        maxSpeed: 0.3,
+      },
+    ];
+  }
   const center =
     backend === "simulated-arm" ? { x: 0.15, y: -0.35, z: 0.55 } : { x: -0.7, y: -0.75, z: 0.55 };
   return [
@@ -323,7 +364,34 @@ const KEEP_OUT_ZONES: Zone3[] = [
   },
 ];
 
-let robotBackend: "simulated-arm" | "simulated-humanoid" = "simulated-arm";
+/** Drone flight cage and envelope (geofence, floor, ceiling, speed, people clearance). */
+const DRONE_FENCE: Zone3 = { id: "flight-cage", min: { x: -2.5, y: -2.5, z: 0 }, max: { x: 2.5, y: 2.5, z: 3 } };
+const DRONE_ENVELOPE = {
+  geofence: DRONE_FENCE,
+  minAltitude: 0.5,
+  maxAltitude: 3,
+  maxSpeedMs: 1.2,
+  humanClearance: 1,
+  lowBatteryPercent: 25,
+};
+const DRONE_VIZ: DroneEnvelope = {
+  fence: DRONE_FENCE,
+  minAltitude: DRONE_ENVELOPE.minAltitude,
+  maxAltitude: DRONE_ENVELOPE.maxAltitude,
+};
+/** A tree in the cage: a 3D keep-out volume the drone can only overfly above 2.2 m. */
+const DRONE_KEEP_OUT: Zone3[] = [{ id: "tree", min: { x: 0.9, y: 0.8, z: 0 }, max: { x: 1.6, y: 1.6, z: 2.2 } }];
+/** Waypoint goals the Waypoint button alternates between (altitude held). */
+const DRONE_WAYPOINTS = [
+  { x: 1.8, y: -1.0, z: 0 },
+  { x: -0.6, y: 1.6, z: 0 },
+];
+
+function keepOutFor(backend: DemoBackend): Zone3[] {
+  return backend === "simulated-drone" ? DRONE_KEEP_OUT : KEEP_OUT_ZONES;
+}
+
+let robotBackend: DemoBackend = "simulated-arm";
 let bridge = createBridge();
 let lastState: RobotState | null = null;
 let modSpeed = 0.55;
@@ -350,6 +418,7 @@ let chainSteps: ChainStep[] = [];
 
 function createBridge(): NeuraRoboBridge {
   const humanoid = robotBackend === "simulated-humanoid";
+  const drone = robotBackend === "simulated-drone";
   return new NeuraRoboBridge({
     bciBackend: "manual",
     robotBackend,
@@ -362,8 +431,13 @@ function createBridge(): NeuraRoboBridge {
       enableEmergencyStop: true,
       watchdogTimeoutMs: 0, // interactive demo — no silent timeout
       // Arm stays immediate. Humanoid locomotion and contact tasks use the library confirm gate.
-      confirmTasks: humanoid ? ["go_to", "follow_me", "hand_over", "open_door"] : [],
-      confirmNavigate: humanoid,
+      // Drone: leaving the ground and flying to a waypoint ask first.
+      confirmTasks: humanoid
+        ? ["go_to", "follow_me", "hand_over", "open_door"]
+        : drone
+          ? ["take_off", "go_to"]
+          : [],
+      confirmNavigate: humanoid || drone,
       confirmTimeoutMs: 12_000,
       defaultControlMode: "supervised",
       maxIntentionAgeMs: 2000,
@@ -383,13 +457,22 @@ function createBridge(): NeuraRoboBridge {
       needsHelpOnFailure: true,
     },
     policies: {
-      keepOutZones: KEEP_OUT_ZONES,
+      keepOutZones: keepOutFor(robotBackend),
       humanProximity: humanProximityFor(robotBackend),
       noFreeMoveDuringSkill: true,
       noLocomotionWhileGrasping: robotBackend === "simulated-humanoid",
+      ...(drone ? { drone: DRONE_ENVELOPE } : {}),
     },
     simulatedArm: { tickHz: 30 },
     simulatedHumanoid: { tickHz: 24 },
+    simulatedDrone: {
+      tickHz: 30,
+      maxSpeedMs: 1.6,
+      maxClimbMs: 0.9,
+      landingSpeedMs: 0.5,
+      takeoffAltitude: 1.5,
+      drainFlyingPerSec: 0.2,
+    },
   });
 }
 
@@ -503,7 +586,9 @@ function describePending(p: PendingConfirmation): string {
     ? ` → (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`
     : p.task === "follow_me"
       ? " → 1 m ahead of the base"
-      : "";
+      : p.task === "take_off"
+        ? ` → climb to ${Number((p.snapshot.payload as { params?: { altitude?: number } } | undefined)?.params?.altitude ?? 1.5).toFixed(1)} m`
+        : "";
   const secs = Math.max(1, Math.ceil((p.expiresAt - Date.now()) / 1000));
   return `${p.task ?? p.kind}${where}. Confirm to run, or reject. Expires in ${secs}s.`;
 }
@@ -582,7 +667,9 @@ function wireBridge(b: NeuraRoboBridge): void {
       `safety ${e.reason}: ${e.message}`,
       e.severity === "critical" ? "tag-err" : "tag-warn"
     );
-    const prox = /proximity capsule "([^"]+)"/.exec(e.message);
+    // Point-goal proximity policy, or the drone's path-based airspace policy.
+    const prox =
+      /proximity capsule "([^"]+)"/.exec(e.message) ?? /Flight path passes .* from "([^"]+)"/.exec(e.message);
     if (prox?.[1]) viz.proximityBlocked(prox[1]);
   });
   b.on("skill", (s) => {
@@ -700,6 +787,7 @@ function refreshUi(): void {
   btnClear.disabled = !connected || !estop;
   btnArm.disabled = false;
   btnHumanoid.disabled = false;
+  btnDrone.disabled = false;
   btnCancel.disabled = !connected;
   btnSlower.disabled = !connected;
   btnFaster.disabled = !connected;
@@ -715,7 +803,14 @@ function refreshUi(): void {
     el.disabled = !connected;
   });
   const humanoid = robotBackend === "simulated-humanoid";
+  const drone = robotBackend === "simulated-drone";
   humanoidSkills.hidden = !humanoid;
+  droneControls.hidden = !drone;
+  // .row sets display, so the hidden attribute alone would not hide these.
+  app.querySelectorAll<HTMLElement>(".manip-skills").forEach((el) => (el.style.display = drone ? "none" : ""));
+  app.querySelectorAll<HTMLButtonElement>(".drone-cmd").forEach((el) => {
+    el.disabled = !connected || !drone;
+  });
   app.querySelectorAll<HTMLButtonElement>(".humanoid-skill").forEach((el) => {
     el.disabled = !connected || !humanoid;
   });
@@ -726,6 +821,7 @@ function refreshUi(): void {
 
   btnArm.classList.toggle("active", robotBackend === "simulated-arm");
   btnHumanoid.classList.toggle("active", robotBackend === "simulated-humanoid");
+  btnDrone.classList.toggle("active", robotBackend === "simulated-drone");
 
   renderStatus();
 
@@ -734,7 +830,7 @@ function refreshUi(): void {
     <span class="chip ${connected ? "ok" : ""}">${connected ? "connected" : "disconnected"}</span>
     <span class="chip ${enabled ? "accent" : "warn"}">${enabled ? "control on" : "control off"}</span>
     <span class="chip ${estop ? "err" : ""}">${estop ? "E-STOP" : mode}</span>
-    <span class="chip">${robotBackend === "simulated-arm" ? "arm" : "humanoid"}</span>
+    <span class="chip">${robotBackend.replace("simulated-", "")}</span>
     ${caps ? `<span class="chip">${caps.class}</span>` : ""}
   `;
 
@@ -750,22 +846,30 @@ function renderStatus(): void {
   statusText.textContent = [
     `status: ${connected ? "connected" : "disconnected"}`,
     `control: ${enabled} · mode: ${mode} · estop: ${estop}`,
-    pose
-      ? `ee: (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}, ${pose.z.toFixed(2)})`
-      : "ee: —",
-    base ? `base: (${base.x.toFixed(2)}, ${base.y.toFixed(2)})` : "",
+    `${robotBackend === "simulated-drone" ? "pos" : "ee"}: ${
+      pose ? `(${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}, ${pose.z.toFixed(2)})` : "—"
+    }`,
+    base && robotBackend !== "simulated-drone" ? `base: (${base.x.toFixed(2)}, ${base.y.toFixed(2)})` : "",
+    droneLine(),
     lastState?.message ? `msg: ${lastState.message}` : "",
   ]
     .filter(Boolean)
     .join("\n");
 }
 
+function droneLine(): string {
+  const d = lastState?.meta?.drone as DroneTelemetry | undefined;
+  if (!d) return "";
+  return `drone: ${d.flightState}${d.armed ? " · armed" : ""} · alt ${d.altitude.toFixed(2)} m · batt ${d.battery.toFixed(0)}%${d.failsafe ? ` · ${d.failsafe} landing` : ""}`;
+}
+
 // ─── Canvas ────────────────────────────────────────────────
 function paint(): void {
   const arm = robotBackend === "simulated-arm";
+  const drone = robotBackend === "simulated-drone";
   const state: RobotState = lastState ?? {
     mode: "disconnected",
-    pose: { position: arm ? { x: 0.35, y: 0, z: 0.35 } : { x: 0.3, y: 0.2, z: 1.0 } },
+    pose: { position: arm ? { x: 0.35, y: 0, z: 0.35 } : drone ? { x: 0, y: 0, z: 0 } : { x: 0.3, y: 0.2, z: 1.0 } },
     basePose: arm ? undefined : { position: { x: 0, y: 0, z: 0 } },
     grippers: [{ name: "g", open: 1 }],
     timestamp: Date.now(),
@@ -780,7 +884,8 @@ function paint(): void {
     pending: pending ? { task: pending.task ?? pending.kind } : null,
     goal: vizGoal,
     proximity: humanProximityFor(robotBackend),
-    keepOut: KEEP_OUT_ZONES,
+    keepOut: keepOutFor(robotBackend),
+    droneEnvelope: drone ? DRONE_VIZ : null,
   };
   viz.draw(state, vc, vizMode);
 }
@@ -823,7 +928,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // ─── Actions ───────────────────────────────────────────────
-async function reconnect(next: "simulated-arm" | "simulated-humanoid"): Promise<void> {
+async function reconnect(next: DemoBackend): Promise<void> {
   robotBackend = next;
   try {
     if (bridge.isConnected()) {
@@ -840,6 +945,7 @@ async function reconnect(next: "simulated-arm" | "simulated-humanoid"): Promise<
   wireBridge(bridge);
   lastState = null;
   goToFlip = false;
+  droneWaypoint = 0;
   vizSkill = null;
   vizGoal = null;
   viz.reset(next);
@@ -894,6 +1000,43 @@ btnClear.onclick = () => {
 
 btnArm.onclick = () => void reconnect("simulated-arm");
 btnHumanoid.onclick = () => void reconnect("simulated-humanoid");
+btnDrone.onclick = () => void reconnect("simulated-drone");
+
+/** Index of the next drone waypoint. */
+let droneWaypoint = 0;
+
+/** Drone controls: arm/disarm are custom commands; flight actions are drone skills. */
+app.querySelectorAll<HTMLButtonElement>(".drone-cmd").forEach((btn) => {
+  btn.onclick = () => {
+    const action = btn.dataset.drone!;
+    if (action === "arm" || action === "disarm") {
+      bridge.injectIntention({ kind: "custom", confidence: 0.95, payload: { command: action } });
+      return;
+    }
+    if (action === "battery") {
+      // Sim only: drop the battery to show the low-battery hover-then-land.
+      const robot = bridge.getRobotBackend() as SimulatedDroneBackend;
+      robot.setBattery(11);
+      log("Sim: battery set to 11% (critical) — drone hovers, then lands", "tag-warn");
+      return;
+    }
+    let position: { x: number; y: number; z: number } | undefined;
+    let params: Record<string, unknown> | undefined;
+    if (action === "take_off") params = { altitude: 1.5 };
+    if (action === "hover") params = { durationMs: 1500 };
+    if (action === "go_to") {
+      position = DRONE_WAYPOINTS[droneWaypoint % DRONE_WAYPOINTS.length]!;
+      droneWaypoint += 1;
+      vizGoal = { x: position.x, y: position.y };
+    }
+    lastTaskPosition = position;
+    bridge.injectIntention({
+      kind: "task",
+      confidence: 0.93,
+      payload: { task: action, position, params },
+    });
+  };
+});
 
 app.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((btn) => {
   btn.onclick = () => {
@@ -905,6 +1048,12 @@ app.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((btn) => {
     refreshUi();
   };
 });
+
+/** Drone steps are bigger: 0.4 m across, 0.3 m up/down (the arm's 8 cm would barely show). */
+function scaleMove(d: { x: number; y: number; z: number }): { x: number; y: number; z: number } {
+  if (robotBackend !== "simulated-drone") return d;
+  return { x: d.x * 5, y: d.y * 5, z: d.z * 3.75 };
+}
 
 const dirs: Record<string, { x: number; y: number; z: number }> = {
   left: { x: 0, y: 0.08, z: 0 },
@@ -919,7 +1068,8 @@ app.querySelectorAll<HTMLButtonElement>(".intent").forEach((btn) => {
   btn.onclick = () => {
     const kind = btn.dataset.kind!;
     if (kind === "move") {
-      const d = dirs[btn.dataset.dir ?? "forward"] ?? dirs.forward!;
+      const d0 = dirs[btn.dataset.dir ?? "forward"] ?? dirs.forward!;
+      const d = scaleMove(d0);
       bridge.injectIntention({
         kind: "move",
         confidence: 0.92,
@@ -1070,7 +1220,8 @@ btnLowConf.onclick = () => {
 };
 
 btnKeepOut.onclick = () => {
-  const zone = KEEP_OUT_ZONES[0]!;
+  const zone = keepOutFor(robotBackend)[0]!;
+  const drone = robotBackend === "simulated-drone";
   bridge.injectIntention({
     kind: "move",
     confidence: 0.95,
@@ -1078,7 +1229,8 @@ btnKeepOut.onclick = () => {
       target: {
         x: (zone.min.x + zone.max.x) / 2,
         y: (zone.min.y + zone.max.y) / 2,
-        z: 0.4,
+        // Drone: aim into the tree's volume (below its 2.2 m top).
+        z: drone ? 1.2 : 0.4,
       },
     },
   });
@@ -1088,7 +1240,12 @@ btnNearHuman.onclick = () => {
   bridge.injectIntention({
     kind: "move",
     confidence: 0.95,
-    payload: { target: { ...humanProximityFor(robotBackend)[0]!.center } },
+    payload: {
+      target:
+        robotBackend === "simulated-drone"
+          ? { ...humanProximityFor(robotBackend)[0]!.center, z: 1.2 }
+          : { ...humanProximityFor(robotBackend)[0]!.center },
+    },
   });
   log("Intentional goal into caregiver proximity capsule", "tag-warn");
 };
@@ -1164,25 +1321,25 @@ window.addEventListener("keydown", (ev) => {
       bridge.injectIntention({
         kind: "move",
         confidence: 0.9,
-        payload: { target: { x: 0.08, y: 0, z: 0 }, relative: true, speed: modSpeed },
+        payload: { target: scaleMove({ x: 0.08, y: 0, z: 0 }), relative: true, speed: modSpeed },
       }),
     s: () =>
       bridge.injectIntention({
         kind: "move",
         confidence: 0.9,
-        payload: { target: { x: -0.08, y: 0, z: 0 }, relative: true, speed: modSpeed },
+        payload: { target: scaleMove({ x: -0.08, y: 0, z: 0 }), relative: true, speed: modSpeed },
       }),
     a: () =>
       bridge.injectIntention({
         kind: "move",
         confidence: 0.9,
-        payload: { target: { x: 0, y: 0.08, z: 0 }, relative: true, speed: modSpeed },
+        payload: { target: scaleMove({ x: 0, y: 0.08, z: 0 }), relative: true, speed: modSpeed },
       }),
     d: () =>
       bridge.injectIntention({
         kind: "move",
         confidence: 0.9,
-        payload: { target: { x: 0, y: -0.08, z: 0 }, relative: true, speed: modSpeed },
+        payload: { target: scaleMove({ x: 0, y: -0.08, z: 0 }), relative: true, speed: modSpeed },
       }),
     g: () =>
       bridge.injectIntention({

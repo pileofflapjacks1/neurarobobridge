@@ -29,8 +29,7 @@ import { SessionRecorder } from "../recording/SessionRecorder.js";
 import { SimulatorBciBackend } from "../bci/SimulatorBciBackend.js";
 import { PlaybackBciBackend } from "../bci/PlaybackBciBackend.js";
 import { resolveScenario } from "../bci/scenarios.js";
-import { SimulatedArmBackend } from "../robot/SimulatedArmBackend.js";
-import { SimulatedHumanoidBackend } from "../robot/SimulatedHumanoidBackend.js";
+import { droneTelemetryOf } from "../robot/drone.js";
 import {
   registerBuiltinSkills,
   registerSkill,
@@ -56,6 +55,7 @@ import {
   createMaxSpeedByZonePolicy,
   createNoFreeMoveDuringSkillPolicy,
   createHumanProximityPolicy,
+  createDronePolicies,
   type SafetyPolicy,
 } from "../policy/index.js";
 import type { NeuraRoboBridgeConfig, ScenarioStep } from "../types/config.js";
@@ -975,10 +975,26 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
   private buildPolicyEngine(): PolicyEngine {
     const engine = new PolicyEngine([], this.log.child(":policy"));
     const cfg = this.config.policies ?? {};
-    if (cfg.keepOutZones?.length) {
+    // Drone envelope: on by default for the simulated drone. Its 3D geofence
+    // and path-based airspace policy replace the point-goal keep-out, human
+    // proximity and home geofence policies (same zones, checked along the path).
+    const droneCfg =
+      cfg.drone === false
+        ? null
+        : (cfg.drone ?? (this.config.robotBackend === "simulated-drone" ? {} : null));
+    if (droneCfg) {
+      for (const p of createDronePolicies(droneCfg, {
+        keepOutZones: cfg.keepOutZones,
+        humanProximity: cfg.humanProximity,
+        homeGeofence: cfg.homeGeofence,
+      })) {
+        engine.add(p);
+      }
+    }
+    if (cfg.keepOutZones?.length && !droneCfg) {
       engine.add(createKeepOutZonesPolicy(cfg.keepOutZones));
     }
-    if (cfg.homeGeofence) {
+    if (cfg.homeGeofence && !droneCfg) {
       engine.add(createHomeGeofencePolicy(cfg.homeGeofence));
     }
     if (cfg.speedZones?.length) {
@@ -992,7 +1008,7 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
     if (noFree) {
       engine.add(createNoFreeMoveDuringSkillPolicy());
     }
-    if (cfg.humanProximity?.length) {
+    if (cfg.humanProximity?.length && !droneCfg) {
       engine.add(createHumanProximityPolicy(cfg.humanProximity));
     }
     for (const p of cfg.policies ?? []) {
@@ -1051,10 +1067,16 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
    */
   private async executeSkillCommand(input: RobotCommand): Promise<void> {
     let command = resolveCommandFrame(input, this.robot.getState());
+    // Drone skill steps (take_off, land, return home) are custom / home
+    // commands; check them too so the envelope applies mid-skill.
+    const droneStep =
+      droneTelemetryOf(this.robot.getState()) !== null &&
+      (command.kind === "custom" || command.kind === "home");
     if (
       command.kind === "move_to" ||
       command.kind === "move_delta" ||
-      command.kind === "navigate"
+      command.kind === "navigate" ||
+      droneStep
     ) {
       const skill = this.skillRuntime.getActive();
       const stepIntention: NeuralIntention = {
@@ -1205,12 +1227,9 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
   }
 
   private clearRobotEstop(): void {
-    if (this.robot instanceof SimulatedArmBackend) {
-      this.robot.clearEstop();
-    }
-    if (this.robot instanceof SimulatedHumanoidBackend) {
-      this.robot.clearEstop();
-    }
+    // Simulated backends (arm, humanoid, drone) expose clearEstop().
+    const r = this.robot as RobotBackend & { clearEstop?: () => void };
+    if (typeof r.clearEstop === "function") r.clearEstop();
   }
 
   private emitStatus(status: BridgeStatus, message?: string): void {

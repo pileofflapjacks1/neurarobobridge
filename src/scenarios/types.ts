@@ -15,6 +15,16 @@ export type ScenarioExpectation =
   | { type: "control"; enabled: boolean }
   | { type: "estop"; active: boolean }
   | { type: "mode"; mode: string }
+  /** Assert simulated-drone telemetry (RobotState.meta.drone). */
+  | {
+      type: "drone";
+      flightState?: "landed" | "taking_off" | "flying" | "landing";
+      armed?: boolean;
+      /** Expected fail-safe reason, or null for none. */
+      failsafe?: "estop" | "watchdog" | "low_battery" | null;
+      minAltitude?: number;
+      maxAltitude?: number;
+    }
   /** Assert collected latency samples stay within budgets. */
   | {
       type: "latency";

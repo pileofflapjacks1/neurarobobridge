@@ -192,6 +192,7 @@ const bridge = new NeuraRoboBridge({
 | `createNoLocomotionWhileGraspingPolicy` | Block navigate/go_to while holding |
 | `createNoFreeMoveDuringSkillPolicy` | Block free `move` during active skill |
 | `createHumanProximityPolicy` | Hard-block goals in human capsules; soft speed clamp |
+| `createDronePolicies` | Drone envelope: flight state + battery, altitude floor / ceiling, 3D geofence, path-checked keep-out and people clearance, speed cap. On by default for `simulated-drone` (`policies.drone`); see [`drone.md`](./drone.md) |
 
 ### Custom policy
 

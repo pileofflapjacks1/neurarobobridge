@@ -13,7 +13,7 @@ import {
   type RobotCommand,
   type SkillDefinition,
 } from "neurarobobridge";
-import { drawViz, type VizMode } from "./viz";
+import { RobotViz, type VizContext, type VizMode } from "./viz";
 import "./styles.css";
 
 const hangSkill: SkillDefinition = {
@@ -59,9 +59,22 @@ app.innerHTML = `
   </div>
 
   <header class="top">
-    <div>
-      <h1>NeuraRoboBridge</h1>
-      <p class="tagline">Live demo · neural intention → safe simulated robot action</p>
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+        <defs>
+          <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#a594ff"/><stop offset="1" stop-color="#3dd6c6"/>
+          </linearGradient>
+        </defs>
+        <rect x="1" y="1" width="38" height="38" rx="10" fill="#0d1520" stroke="url(#lg)" stroke-width="1.5"/>
+        <path d="M8 20 h4 l2 -5 l3 10 l2 -5 h3" fill="none" stroke="#a594ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M24 28 L28 18 L33 22" fill="none" stroke="#3dd6c6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="28" cy="18" r="2.2" fill="#3dd6c6"/><circle cx="24" cy="28" r="2.2" fill="#3dd6c6"/>
+      </svg>
+      <div>
+        <h1>NeuraRoboBridge</h1>
+        <p class="tagline">Neural intention <span class="arrow">→</span> safety layer <span class="arrow">→</span> simulated robot</p>
+      </div>
     </div>
     <div class="header-links">
       <a href="https://github.com/pileofflapjacks1/neurarobobridge" target="_blank" rel="noreferrer">GitHub</a>
@@ -179,15 +192,18 @@ app.innerHTML = `
     </aside>
 
     <section class="panel">
-      <h2>Visualization</h2>
-      <div class="row" style="margin-bottom:0.65rem">
-        <button type="button" id="btnVizHumanoid" class="active">Humanoid 2.5D</button>
-        <button type="button" id="btnVizSchema">Schema (top-down)</button>
+      <div class="viz-head">
+        <h2>Visualization</h2>
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" id="btnVizScene" class="active">Scene 2.5D</button>
+          <button type="button" id="btnVizSchema">Top-down</button>
+        </div>
       </div>
-      <p class="hint" style="margin-top:0;margin-bottom:0.55rem">
-        Generic humanoid schematic for the sim — not affiliated with Optimus or any commercial robot.
+      <div class="viz-wrap"><canvas id="viz" aria-label="Robot simulator view"></canvas></div>
+      <p class="hint viz-caption">
+        Generic simulated robots and a simulated operator — not affiliated with Optimus, Neuralink, or any commercial product.
+        Purple pulses are intentions; red ones were rejected by the safety layer.
       </p>
-      <canvas id="viz" width="900" height="420"></canvas>
       <div class="section-gap">
         <h2>Event log</h2>
         <div id="log"></div>
@@ -209,7 +225,8 @@ const chipsEl = $("#chips");
 const skillStatus = $("#skillStatus");
 const skillBar = $("#skillBar") as HTMLElement;
 const canvas = $("#viz") as HTMLCanvasElement;
-const ctx = canvas.getContext("2d")!;
+const viz = new RobotViz(canvas);
+new ResizeObserver(() => viz.resize()).observe(canvas);
 
 const btnConnect = $("#btnConnect") as HTMLButtonElement;
 const btnEnable = $("#btnEnable") as HTMLButtonElement;
@@ -231,7 +248,7 @@ const helpText = $("#helpText");
 const btnHelpDismiss = $("#btnHelpDismiss") as HTMLButtonElement;
 const btnHelpHome = $("#btnHelpHome") as HTMLButtonElement;
 const btnHelpExport = $("#btnHelpExport") as HTMLButtonElement;
-const btnVizHumanoid = $("#btnVizHumanoid") as HTMLButtonElement;
+const btnVizScene = $("#btnVizScene") as HTMLButtonElement;
 const btnVizSchema = $("#btnVizSchema") as HTMLButtonElement;
 const humanoidSkills = $("#humanoidSkills");
 const confirmBanner = $("#confirmBanner");
@@ -249,7 +266,12 @@ let bridge = createBridge();
 let lastState: RobotState | null = null;
 let modSpeed = 0.55;
 let hangPatch: ((cmd: RobotCommand) => Promise<void> | void) | null = null;
-let vizMode: VizMode = "humanoid";
+let vizMode: VizMode = "scene";
+/** Latest skill for the HUD; cleared a moment after it ends. */
+let vizSkill: VizContext["skill"] = null;
+let vizSkillClear = 0;
+/** Base goal of the current go_to / follow_me, for the floor marker. */
+let vizGoal: VizContext["goal"] = null;
 let rafId = 0;
 let pendingConfirmId: string | null = null;
 /** Alternates Go to between two base goals so a second confirm walks again. */
@@ -376,9 +398,15 @@ function wireBridge(b: NeuraRoboBridge): void {
     log(`mode ${e.previous} → ${e.mode}`, "tag-skill");
     refreshUi();
   });
-  b.on("intention", (i) => log(`intention ${i.kind} conf=${i.confidence.toFixed(2)}`));
+  b.on("intention", (i) => {
+    log(`intention ${i.kind} conf=${i.confidence.toFixed(2)}`);
+    viz.pulse(true, i.kind);
+  });
   b.on("command", (c) => log(`command ${c.kind}`, "tag-ok"));
-  b.on("intentionRejected", (i, r) => log(`rejected ${i.kind}: ${r}`, "tag-warn"));
+  b.on("intentionRejected", (i, r) => {
+    log(`rejected ${i.kind}: ${r}`, "tag-warn");
+    viz.pulse(false, i.kind);
+  });
   b.on("safetyEvent", (e) =>
     log(
       `safety ${e.reason}: ${e.message}`,
@@ -387,6 +415,7 @@ function wireBridge(b: NeuraRoboBridge): void {
   );
   b.on("skill", (s) => {
     updateSkillUi(s);
+    trackVizSkill(s);
     if (
       s.status === "running" ||
       s.status === "succeeded" ||
@@ -414,7 +443,10 @@ function wireBridge(b: NeuraRoboBridge): void {
   b.on("pendingConfirm", (p) => showConfirm(p));
   b.on("feedback", (f) => {
     if (f.kind === "confirm_timeout") {
-      if (b.getPendingConfirmations().length === 0) hideConfirm();
+      if (b.getPendingConfirmations().length === 0) {
+        hideConfirm();
+        if (!vizSkill || vizSkill.status !== "running") vizGoal = null;
+      }
       return;
     }
     if (f.kind === "needs_help") {
@@ -450,6 +482,23 @@ function updateSkillUi(s: ActiveSkill | null): void {
       : "";
   skillStatus.textContent = `${s.skillName} · ${s.status}${help} · step ${Math.min(s.stepIndex + 1, s.stepCount)}/${s.stepCount}\n${s.message}`;
   skillBar.style.width = `${Math.round(s.progress * 100)}%`;
+}
+
+function trackVizSkill(s: ActiveSkill): void {
+  window.clearTimeout(vizSkillClear);
+  vizSkill = {
+    name: s.skillName,
+    status: s.status,
+    progress: s.progress,
+    step: s.stepIndex,
+    steps: s.stepCount,
+  };
+  if (s.status !== "running") {
+    vizGoal = null;
+    vizSkillClear = window.setTimeout(() => {
+      vizSkill = null;
+    }, 2500);
+  }
 }
 
 function refreshUi(): void {
@@ -525,14 +574,25 @@ function renderStatus(): void {
 
 // ─── Canvas ────────────────────────────────────────────────
 function paint(): void {
+  const arm = robotBackend === "simulated-arm";
   const state: RobotState = lastState ?? {
     mode: "disconnected",
-    pose: { position: { x: 0.3, y: 0.1, z: 0.95 } },
-    basePose: { position: { x: 0, y: 0, z: 0 } },
+    pose: { position: arm ? { x: 0.35, y: 0, z: 0.35 } : { x: 0.3, y: 0.2, z: 1.0 } },
+    basePose: arm ? undefined : { position: { x: 0, y: 0, z: 0 } },
     grippers: [{ name: "g", open: 1 }],
     timestamp: Date.now(),
   };
-  drawViz(ctx, canvas, state, vizMode);
+  const pending = bridge.isConnected() ? bridge.getPendingConfirmations()[0] : undefined;
+  const vc: VizContext = {
+    backend: robotBackend,
+    connected: bridge.isConnected(),
+    controlEnabled: bridge.isControlEnabled(),
+    estop: bridge.isEmergencyStopActive(),
+    skill: vizSkill,
+    pending: pending ? { task: pending.task ?? pending.kind } : null,
+    goal: vizGoal,
+  };
+  viz.draw(state, vc, vizMode);
 }
 
 function startPaintLoop(): void {
@@ -546,11 +606,11 @@ function startPaintLoop(): void {
 
 function setVizMode(mode: VizMode): void {
   vizMode = mode;
-  btnVizHumanoid.classList.toggle("active", mode === "humanoid");
+  btnVizScene.classList.toggle("active", mode === "scene");
   btnVizSchema.classList.toggle("active", mode === "schema");
 }
 
-btnVizHumanoid.onclick = () => setVizMode("humanoid");
+btnVizScene.onclick = () => setVizMode("scene");
 btnVizSchema.onclick = () => setVizMode("schema");
 
 startPaintLoop();
@@ -573,6 +633,9 @@ async function reconnect(next: "simulated-arm" | "simulated-humanoid"): Promise<
   wireBridge(bridge);
   lastState = null;
   goToFlip = false;
+  vizSkill = null;
+  vizGoal = null;
+  viz.reset(next);
   hideConfirm();
   updateSkillUi(null);
   log(`robot backend → ${robotBackend}`, "tag-skill");
@@ -607,6 +670,7 @@ btnDisable.onclick = async () => {
 
 btnEstop.onclick = () => {
   bridge.emergencyStop("UI e-stop");
+  vizGoal = null;
   hideConfirm();
   refreshUi();
 };
@@ -693,6 +757,9 @@ app.querySelectorAll<HTMLButtonElement>(".skill").forEach((btn) => {
         : skill === "follow_me"
           ? { x: (base?.x ?? 0) + 1, y: base?.y ?? 0, z: 0 }
           : positions[skill];
+    if ((skill === "go_to" || skill === "follow_me") && position) {
+      vizGoal = { x: position.x, y: position.y };
+    }
     bridge.injectIntention({
       kind: "task",
       confidence: 0.93,
@@ -721,6 +788,7 @@ btnReject.onclick = () => {
   const id = pendingConfirmId;
   if (!id) return;
   hideConfirm();
+  vizGoal = null;
   bridge.injectIntention({
     kind: "reject",
     confidence: 0.99,
@@ -730,6 +798,7 @@ btnReject.onclick = () => {
 
 btnCancel.onclick = () => {
   hideConfirm();
+  vizGoal = null;
   bridge.injectIntention({ kind: "cancel", confidence: 0.99 });
 };
 

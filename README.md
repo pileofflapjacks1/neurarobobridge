@@ -332,7 +332,7 @@ npm run build
 import { NeuraRoboBridge } from "neurarobobridge";
 ```
 
-Version **0.3.6** · package name `neurarobobridge`.
+Version **0.3.7** · package name `neurarobobridge`.
 
 ---
 

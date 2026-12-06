@@ -20,7 +20,11 @@ npm run demo:preview    # preview production build
 
 - Connect → **Enable control** (required) → skills / teleop
 - Simulated **arm** or **humanoid**
-- **Viz toggle:** Humanoid 2.5D figure (default) or top-down schema
+- **Viz toggle:** 2.5D perspective scene (default) or top-down schema. HiDPI canvas, smoothed motion
+- **Arm scene:** articulated arm driven by the sim joints, pick and place tables, a cube that is carried on grasp and dropped on release, reach envelope, end-effector trail
+- **Humanoid scene:** shaded biped with gait and crouch, a simulated operator who walks ahead on Follow me and takes the parcel on Hand over, a doorway that swings on Open door, floor goal marker for Go to
+- **Intent pulses:** each intention travels from the operator (or the INTENT node on the arm) to the robot; rejected ones stop short in red
+- **HUD:** mode and control badges, pose and grip readout, skill progress, awaiting-confirm, E-STOP and idle overlays
 - Skills: pick, place, wave on both backends; **Go to**, **Follow me**, **Hand over**, and **Open door** on the humanoid
 - **Confirm** before those four humanoid tasks in Supervised and Shared (Teleop runs them immediately). The arm keeps pick, place, wave, and home
 - Those tasks stay in progress until the sim reports arrival. A step that never arrives still raises `needs_help`

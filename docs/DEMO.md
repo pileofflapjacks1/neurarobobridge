@@ -19,10 +19,11 @@ npm run demo:preview    # preview production build
 ### Demo features
 
 - Connect → **Enable control** (required) → skills / teleop
-- Simulated **arm** or **humanoid**
+- Simulated **arm**, **humanoid** or **drone**
 - **Viz toggle:** 2.5D perspective scene (default) or top-down schema. HiDPI canvas, smoothed motion
 - **Arm scene:** articulated arm driven by the sim joints, pick and place tables, a cube that is carried on grasp and dropped on release, reach envelope, end-effector trail
 - **Humanoid scene:** shaded biped with gait and crouch, a simulated operator who walks ahead on Follow me and takes the parcel on Hand over, a doorway that swings on Open door, floor goal marker for Go to
+- **Drone scene:** shaded quadrotor (rotors spin when armed, banks into travel, nav lights), launch pad, altitude stem, 3D flight target, geofence cage with its ceiling, the tree's 3D keep-out volume and the operator's clearance shell. Top-down adds an altitude gauge with floor and ceiling. Controls: Arm, Take off (confirm), Waypoint (confirm), Hover, Return home, Land, Disarm, **Low battery (sim)**. E-stop hovers, then lands. See [`drone.md`](./drone.md)
 - **Caregiver proximity zone:** body proxy, hard block shell (radius + clearance) and soft slow shell from the `humanProximity` config. Flashes red when the policy blocks a goal, shows the speed clamp while the end effector is in the soft shell. The arm's caregiver sits inside its reach; the humanoid's stands off to the side, clear of its start pose and Go to goals
 - **Intent pulses:** each intention travels from the operator (or the INTENT node on the arm) to the robot; rejected ones stop short in red
 - **HUD:** mode and control badges, pose and grip readout, skill progress, awaiting-confirm, E-STOP and idle overlays

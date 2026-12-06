@@ -7,7 +7,7 @@ Use this when uploading or seeding **NeuraRoboBridge** on [NeuraBeach](https://n
 | Field | Value |
 |-------|--------|
 | Title | NeuraRoboBridge |
-| Version | 0.4.1 |
+| Version | 0.4.2 |
 | Category | Research Utility |
 | License | MIT |
 | Language | TypeScript |
@@ -60,6 +60,8 @@ npm run example:basic     # pick-place scenario
 ```
 
 Browser canvas demo (after build): serve repo root and open `examples/browser/index.html`.
+
+Live demo: 2.5D scenes for the simulated arm (pick and place with a carried cube) and humanoid (simulated operator, Follow me, Hand over, Open door), plus a top-down schema view.
 
 ## Tags
 

@@ -268,17 +268,25 @@ function $<T extends HTMLElement = HTMLElement>(sel: string): T {
 }
 
 // ─── State ─────────────────────────────────────────────────
-/** Caregiver proxy: goals inside radius + clearance are blocked, the soft shell clamps speed. */
-const HUMAN_PROXIMITY: ProximityCapsule[] = [
-  {
-    id: "caregiver",
-    center: { x: 0.15, y: -0.35, z: 0.55 },
-    radius: 0.22,
-    minClearance: 0.12,
-    softRadius: 0.55,
-    maxSpeed: 0.28,
-  },
-];
+/**
+ * Caregiver proxy: goals inside radius + clearance are blocked, the soft shell clamps speed.
+ * The arm's caregiver sits inside its reach so the policy has something to do.
+ * The humanoid's stands clear of its start pose, the Go to goals, and the operator.
+ */
+function humanProximityFor(backend: "simulated-arm" | "simulated-humanoid"): ProximityCapsule[] {
+  const center =
+    backend === "simulated-arm" ? { x: 0.15, y: -0.35, z: 0.55 } : { x: -0.7, y: -0.75, z: 0.55 };
+  return [
+    {
+      id: "caregiver",
+      center,
+      radius: 0.22,
+      minClearance: 0.12,
+      softRadius: 0.55,
+      maxSpeed: 0.28,
+    },
+  ];
+}
 
 let robotBackend: "simulated-arm" | "simulated-humanoid" = "simulated-arm";
 let bridge = createBridge();
@@ -339,7 +347,7 @@ function createBridge(): NeuraRoboBridge {
           max: { x: 1.2, y: 1.2, z: 1.5 },
         },
       ],
-      humanProximity: HUMAN_PROXIMITY,
+      humanProximity: humanProximityFor(robotBackend),
       noFreeMoveDuringSkill: true,
       noLocomotionWhileGrasping: robotBackend === "simulated-humanoid",
     },
@@ -629,7 +637,7 @@ function paint(): void {
     skill: vizSkill,
     pending: pending ? { task: pending.task ?? pending.kind } : null,
     goal: vizGoal,
-    proximity: HUMAN_PROXIMITY,
+    proximity: humanProximityFor(robotBackend),
   };
   viz.draw(state, vc, vizMode);
 }
@@ -881,7 +889,7 @@ btnNearHuman.onclick = () => {
   bridge.injectIntention({
     kind: "move",
     confidence: 0.95,
-    payload: { target: { x: 0.15, y: -0.35, z: 0.55 } },
+    payload: { target: { ...humanProximityFor(robotBackend)[0]!.center } },
   });
   log("Intentional goal into caregiver proximity capsule", "tag-warn");
 };

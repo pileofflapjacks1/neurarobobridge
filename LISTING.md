@@ -7,7 +7,7 @@ Use this when uploading or seeding **NeuraRoboBridge** on [NeuraBeach](https://n
 | Field | Value |
 |-------|--------|
 | Title | NeuraRoboBridge |
-| Version | 0.4.3 |
+| Version | 0.4.4 |
 | Category | Research Utility |
 | License | MIT |
 | Language | TypeScript |
@@ -62,6 +62,8 @@ npm run example:basic     # pick-place scenario
 Browser canvas demo (after build): serve repo root and open `examples/browser/index.html`.
 
 Live demo: 2.5D scenes for the simulated arm (pick and place with a carried cube) and humanoid (simulated operator, Follow me, Hand over, Open door), plus a top-down schema view. The humanoid turns to face where it walks and carries its hand with it; hand poses and safety zones share one world frame.
+
+An **Intent telemetry** panel charts the last 24 simulated intentions: confidence against the 0.75 threshold, accepted / rejected / awaiting-confirm, and gate and end-to-end latency against the `latencySlo` lines. It also shows the running skill as a step strip (a composed pick → place → wave chain is one click) and the ROS 2 envelopes a dry-run `Ros2TopicBackend` would publish. Simulation only: nothing connects to an implant and nothing leaves the browser.
 
 ## Tags
 

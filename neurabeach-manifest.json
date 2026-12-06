@@ -2,7 +2,7 @@
   "manifest_version": "1.0.0",
   "name": "neurarobobridge",
   "display_name": "NeuraRoboBridge",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "BCI-to-robot middleware: intentions → safe robot commands. LSL + motor-cortex-shaped streams, skill graphs, ROS2 topic envelopes, simulators. Computer-side / research only — not implant software.",
   "safety_class": "research_only",
   "runtime": "library",

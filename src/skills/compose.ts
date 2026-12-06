@@ -195,12 +195,16 @@ export function pickAndPlaceSkill(opts?: {
         requires: opts?.pickRequires ?? [{ type: "not_holding" }],
       },
       {
+        // No default "holding" check: preconditions are evaluated once at
+        // build() time, before the pick node has run, so an empty gripper
+        // (the normal start) would silently drop the place node. The pick
+        // node already guarantees the grasp that place needs.
         skill: "place_object",
         idPrefix: "place",
-        requires: opts?.placeRequires ?? [{ type: "holding" }],
+        requires: opts?.placeRequires,
       },
     ],
-    // place "holding" may fail in sim before gripper state updates — keep soft
+    // Soft: if already holding, the pick node is skipped and only place runs.
     strictPreconditions: false,
   });
 }

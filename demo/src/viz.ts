@@ -5,17 +5,26 @@
  *  - "scene": a 2.5D perspective lab. The arm backend shows an articulated
  *    6-DOF-style arm driven by the sim joints; the humanoid backend shows a
  *    generic biped plus a simulated human operator, goals, a door and a
- *    hand-over parcel.
- *  - "schema": a top-down engineering plot (workspace, keep-out, trail).
+ *    hand-over parcel; the drone backend shows a generic quadrotor in a
+ *    geofenced flight cage with its launch pad, altitude stem and envelope.
+ *  - "schema": a top-down engineering plot (workspace, keep-out, trail; for
+ *    the drone also the geofence and an altitude gauge with floor/ceiling).
  *
  * Everything here is visual only: no command leaves this file.
  * Generic shapes, not modelled on any commercial robot.
  */
 
-import type { ProximityCapsule, RobotState, Zone3 } from "neurarobobridge";
+import type { DroneTelemetry, ProximityCapsule, RobotState, Zone3 } from "neurarobobridge";
 
 export type VizMode = "scene" | "schema";
-export type Backend = "simulated-arm" | "simulated-humanoid";
+export type Backend = "simulated-arm" | "simulated-humanoid" | "simulated-drone";
+
+/** Drone safety envelope drawn in the drone scene and top-down view. */
+export interface DroneEnvelope {
+  fence: Zone3;
+  minAltitude: number;
+  maxAltitude: number;
+}
 
 export interface VizContext {
   backend: Backend;
@@ -32,6 +41,14 @@ export interface VizContext {
   proximity: ProximityCapsule[];
   /** Keep-out zones from the safety config (world, meters; drawn as floor footprints). */
   keepOut: Zone3[];
+  /** Drone envelope (drone backend only). */
+  droneEnvelope?: DroneEnvelope | null;
+}
+
+/** Drone telemetry from a state (the sim publishes it as meta.drone). */
+function droneOf(state: RobotState): DroneTelemetry | null {
+  const d = state.meta?.drone as DroneTelemetry | undefined;
+  return d && typeof d.flightState === "string" ? d : null;
 }
 
 /** Resolved shells of a proximity capsule, with the policy's defaults. */
@@ -695,6 +712,9 @@ export class RobotViz {
   /** Last time each proximity capsule blocked a goal (performance.now). */
   private proxBlocked = new Map<string, number>();
   private backend: Backend = "simulated-arm";
+  /** Drone display state: smoothed body tilt (from velocity) and rotor phase / speed. */
+  private drone = { tilt: v3(0, 0, 0), rotor: 0, spin: 0 };
+  private camZ = 0.7;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d")!;
@@ -729,6 +749,12 @@ export class RobotViz {
     this.door = { x: 0, y: 0, open: 0, alpha: 0, active: false };
     this.parcel = { alpha: 0, toHuman: 0 };
     this.camX = 0.3;
+    this.drone = { tilt: v3(0, 0, 0), rotor: 0, spin: 0 };
+    if (backend === "simulated-drone") {
+      // The operator stands outside the flight cage, matching the demo's proximity capsule.
+      this.human.p = v3(-1.6, -1.2, 0);
+      this.human.target = v3(-1.6, -1.2, 0);
+    }
   }
 
   /** Flash a proximity capsule after the policy blocked a goal inside it. */
@@ -763,6 +789,7 @@ export class RobotViz {
     ctx.clearRect(0, 0, this.W, this.H);
     if (mode === "schema") this.drawSchema(state, vc);
     else if (vc.backend === "simulated-arm") this.drawArmScene(state, vc);
+    else if (vc.backend === "simulated-drone") this.drawDroneScene(state, vc);
     else this.drawHumanoidScene(state, vc);
     this.drawHud(state, vc, mode);
   }
@@ -771,6 +798,10 @@ export class RobotViz {
   private integrate(state: RobotState, vc: VizContext, dt: number): void {
     const k = 1 - Math.exp(-dt * 14);
     const arm = vc.backend === "simulated-arm";
+    if (vc.backend === "simulated-drone") {
+      this.integrateDrone(state, vc, dt, k);
+      return;
+    }
     const pose = state.pose?.position ?? (arm ? v3(0.35, 0, 0.35) : v3(0.3, 0.2, 1.0));
     const tgtBase = state.basePose?.position ?? v3(0, 0, 0);
     const prevBase = this.base;
@@ -878,6 +909,39 @@ export class RobotViz {
         }
       }
     }
+  }
+
+  /** Drone: the airframe pose is both `pose` and `basePose`, z is altitude. */
+  private integrateDrone(state: RobotState, vc: VizContext, dt: number, k: number): void {
+    const t = droneOf(state);
+    const p = state.pose?.position ?? v3(0, 0, 0);
+    this.ee = this.ee ? mix3(this.ee, p, k) : { ...p };
+    this.base = { ...this.ee };
+    const simYaw = Number((state.meta as { baseYaw?: number } | undefined)?.baseYaw ?? 0);
+    this.yaw = angleLerp(this.yaw, simYaw, k);
+    this.camX = lerp(this.camX, this.ee.x * 0.55, 1 - Math.exp(-dt * 2));
+    // Bank into the direction of travel (visual only).
+    const v = t?.velocity ?? v3(0, 0, 0);
+    const want = v3(clamp(v.x * 0.16, -0.3, 0.3), clamp(v.y * 0.16, -0.3, 0.3), 0);
+    this.drone.tilt = mix3(this.drone.tilt, want, 1 - Math.exp(-dt * 6));
+    // Rotors: idle spin when armed on the pad, full when airborne.
+    const airborne = !!t && t.flightState !== "landed";
+    const spinWant = !vc.connected || !t?.armed ? 0 : airborne ? 1 : 0.35;
+    this.drone.spin = lerp(this.drone.spin, spinWant, 1 - Math.exp(-dt * 3));
+    if (!this.reducedMotion) this.drone.rotor += dt * this.drone.spin * 40;
+
+    const eeW = this.eeWorld();
+    const lastT = this.trail[this.trail.length - 1];
+    if (!lastT || len(sub(lastT, eeW)) > 0.03) {
+      this.trail.push(eeW);
+      if (this.trail.length > 90) this.trail.shift();
+    }
+    // Operator stands where the safety config's proximity capsule is, watching the drone.
+    const h = this.human;
+    const op = vc.proximity[0]?.center;
+    if (op) h.p = v3(op.x, op.y, 0);
+    const face = Math.atan2(this.ee.y - h.p.y, this.ee.x - h.p.x);
+    h.yaw = angleLerp(h.yaw, face, 1 - Math.exp(-dt * 4));
   }
 
   private restZ(p: V3): number {
@@ -1100,10 +1164,12 @@ export class RobotViz {
   }
 
   private drawKeepOut(cam: Camera, vc: VizContext): void {
-    for (const zone of vc.keepOut) this.drawKeepOutZone(cam, zone);
+    // Drone keep-out is a 3D volume; draw the fence up to its real top.
+    const full = vc.backend === "simulated-drone";
+    for (const zone of vc.keepOut) this.drawKeepOutZone(cam, zone, full ? zone.max.z : undefined);
   }
 
-  private drawKeepOutZone(cam: Camera, zone: Zone3): void {
+  private drawKeepOutZone(cam: Camera, zone: Zone3, height?: number): void {
     const { ctx } = this;
     const z = 0.002;
     const c = [
@@ -1135,7 +1201,7 @@ export class RobotViz {
     ctx.restore();
 
     // Virtual fence posts + top rail
-    const h = 0.32;
+    const h = height ?? 0.32;
     ctx.save();
     ctx.strokeStyle = "rgba(255, 93, 108, 0.55)";
     ctx.lineWidth = 1.5;
@@ -1607,6 +1673,370 @@ export class RobotViz {
     if (vc.pending && !vc.goal) this.drawPendingRing(pe);
   }
 
+  // ── Drone scene ──
+  private drawDroneScene(state: RobotState, vc: VizContext): void {
+    const { ctx, W, H } = this;
+    const t = droneOf(state);
+    const env = vc.droneEnvelope ?? null;
+    const p = this.eeWorld();
+    // Frame the cage, and rise with the drone so a high hover stays in view.
+    this.camZ = lerp(this.camZ, 0.7 + 0.4 * Math.max(0, p.z), 0.08);
+    const focus = v3(this.camX, p.y * 0.45 + 0.1, this.camZ);
+    const cam = makeCamera(focus, 112, 16, 7.8, H * 2.35, W * 0.5, H * 0.55);
+    this.drawBackdrop(cam, v3(focus.x, focus.y, 0), 4.2);
+    const pal = this.palette(vc);
+
+    if (env) this.drawFenceFloor(cam, env);
+    this.drawPad(cam, t?.home ?? v3(0, 0, 0), pal.accent);
+    this.drawKeepOut(cam, vc);
+    if (vc.goal) this.drawGoal(cam, vc.goal, !!vc.pending);
+
+    // Flight target (3D) from telemetry, e.g. a move or the take-off altitude.
+    if (t?.target) this.drawFlightTarget(cam, p, t.target);
+
+    this.drawTrail(cam, COL.ok);
+
+    // Shadow + altitude stem
+    const alt = Math.max(0, p.z);
+    floorShadow(ctx, cam, p, 0.34 + alt * 0.06, 0.34 + alt * 0.06, 0.55 / (1 + alt * 0.8));
+    if (alt > 0.04) this.drawAltitudeStem(cam, p, alt, env);
+
+    const items: Item[] = [];
+    // Operator (sim) — source of the intention pulses.
+    const h = this.human;
+    const human = buildRig(ctx, cam, items, {
+      base: h.p,
+      yaw: h.yaw,
+      gait: 0,
+      gaitAmt: 0,
+      t: this.t + 1.3,
+      reachL: null,
+      reachR: null,
+      grip: 1,
+    }, {
+      human: true,
+      shell: "#5b4fa8",
+      dark: "#2a2f3a",
+      limb: "#5b4fa8",
+      leg: "#2c3550",
+      accent: COL.violet,
+      skin: "#c9a88e",
+      hair: "#2b2326",
+      glow: vc.connected ? 0.6 + 0.4 * Math.sin(this.t * 4) : 0.15,
+    });
+
+    this.pushDrone(cam, items, p, t, vc);
+    this.pushProximity(cam, items, vc);
+    items.sort((a, b) => b.d - a.d);
+    for (const it of items) it.draw();
+
+    if (env) this.drawFenceCage(cam, env);
+
+    // Labels + intention link
+    const top = project(cam, add(p, v3(0, 0, 0.3)));
+    if (W >= 560) {
+      const hl = project(cam, add(human.head, v3(0, 0, 0.24)));
+      ctx.font = `600 10px ${FONT_MONO}`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(201,191,255,0.85)";
+      ctx.fillText("OPERATOR (sim)", hl.x, hl.y);
+      ctx.fillStyle = rgba(pal.accent, 0.85);
+      ctx.fillText("DRONE (sim)", top.x, top.y - 4);
+      ctx.textAlign = "left";
+    }
+    const src = project(cam, add(human.head, v3(0, 0, 0.08)));
+    const dst = project(cam, add(p, v3(0, 0, 0.1)));
+    if (vc.connected) this.drawLink(src, dst, vc);
+    this.drawPulses(src, dst);
+    if (vc.pending && !vc.goal) this.drawPendingRing(dst);
+  }
+
+  /** Quadrotor: body, four arms, motors, rotor discs, skids, nav lights. */
+  private pushDrone(cam: Camera, items: Item[], p: V3, t: DroneTelemetry | null, vc: VizContext): void {
+    const { ctx } = this;
+    const pal = this.palette(vc);
+    const up = norm(v3(this.drone.tilt.x, this.drone.tilt.y, 1));
+    const f0 = rotZ(v3(1, 0, 0), this.yaw);
+    const fwd = norm(sub(f0, mul(up, dot(f0, up))));
+    const left = cross(up, fwd);
+    const at = (x: number, y: number, z: number): V3 => add(p, add(mul(fwd, x), add(mul(left, y), mul(up, z))));
+    const lift = 0.1; // body center above the skids
+    const c = at(0, 0, lift);
+    const shell = pal.estop ? mixHex("#cfd8e3", COL.danger, 0.35) : "#cfd8e3";
+    const failsafe = t?.failsafe ?? null;
+
+    // Skids
+    for (const side of [-1, 1]) {
+      const a = project(cam, at(-0.13, side * 0.1, 0.005));
+      const b = project(cam, at(0.13, side * 0.1, 0.005));
+      const s1 = project(cam, at(-0.05, side * 0.07, lift - 0.03));
+      const s2 = project(cam, at(0.05, side * 0.07, lift - 0.03));
+      const sa = project(cam, at(-0.05, side * 0.1, 0.005));
+      const sb = project(cam, at(0.05, side * 0.1, 0.005));
+      items.push({
+        d: (a.d + b.d) / 2 + 0.02,
+        draw: () => {
+          capsule(ctx, a, b, 0.012 * a.s, 0.012 * b.s, "#3a4656");
+          capsule(ctx, s1, sa, 0.009 * s1.s, 0.009 * sa.s, "#3a4656");
+          capsule(ctx, s2, sb, 0.009 * s2.s, 0.009 * sb.s, "#3a4656");
+        },
+      });
+    }
+
+    // Arms, motors, rotors
+    const armLen = 0.27;
+    for (let i = 0; i < 4; i++) {
+      const ang = Math.PI / 4 + (i * Math.PI) / 2;
+      const hub = at(Math.cos(ang) * armLen, Math.sin(ang) * armLen, lift + 0.015);
+      const root = at(Math.cos(ang) * 0.08, Math.sin(ang) * 0.05, lift);
+      const front = Math.cos(ang) > 0;
+      const A = project(cam, root);
+      const B = project(cam, hub);
+      items.push({
+        d: B.d,
+        draw: () => {
+          capsule(ctx, A, B, 0.02 * A.s, 0.017 * B.s, shell);
+          ball(ctx, B, Math.max(2.5, 0.036 * B.s), "#27323f", rgba(pal.accent, 0.35));
+          // nav light: green/teal front, red rear; strobes when armed
+          const blink = t?.armed ? (Math.sin(this.t * 9 + i) > 0.2 ? 1 : 0.35) : 0.5;
+          const lc = front ? pal.accent : COL.danger;
+          const L = project(cam, add(hub, mul(up, -0.03)));
+          ctx.save();
+          ctx.shadowColor = lc;
+          ctx.shadowBlur = 10 * blink;
+          ctx.fillStyle = rgba(lc, 0.4 + 0.6 * blink);
+          ctx.beginPath();
+          ctx.arc(L.x, L.y, Math.max(1.5, 0.012 * L.s), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        },
+      });
+      // Rotor disc in the body plane, drawn just above the hub
+      const rc = add(hub, mul(up, 0.035));
+      const R = project(cam, rc);
+      const dir = i % 2 === 0 ? 1 : -1;
+      items.push({
+        d: R.d - 0.03,
+        draw: () => this.drawRotor(cam, rc, fwd, left, 0.13, dir, pal.accent),
+      });
+    }
+
+    // Body + canopy
+    const body = boxItem(ctx, cam, c, [fwd, left, up], [0.12, 0.085, 0.04], shell, {
+      glow: failsafe ? rgba(COL.danger, 0.5) : undefined,
+    });
+    items.push(body);
+    const canopy = boxItem(ctx, cam, add(c, mul(up, 0.05)), [fwd, left, up], [0.075, 0.055, 0.014], "#263140", {
+      glow: rgba(pal.accent, 0.25 + 0.5 * pal.glow),
+    });
+    items.push({ d: canopy.d - 0.01, draw: canopy.draw });
+    // Camera / sensor nose
+    const nose = project(cam, at(0.13, 0, lift - 0.01));
+    items.push({
+      d: nose.d - 0.005,
+      draw: () => ball(ctx, nose, Math.max(2, 0.028 * nose.s), "#0d1520", rgba(pal.accent, 0.8)),
+    });
+  }
+
+  private drawRotor(cam: Camera, c: V3, fwd: V3, left: V3, r: number, dir: number, accent: string): void {
+    const { ctx } = this;
+    const spin = this.drone.spin;
+    const n = 28;
+    const ring: P2[] = [];
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      ring.push(project(cam, add(c, add(mul(fwd, Math.cos(a) * r), mul(left, Math.sin(a) * r)))));
+    }
+    ctx.save();
+    ctx.beginPath();
+    ring.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+    ctx.closePath();
+    ctx.fillStyle = rgba("#9fb4c8", 0.05 + 0.16 * spin);
+    ctx.fill();
+    ctx.strokeStyle = rgba(accent, 0.12 + 0.3 * spin);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // Blades: crisp when idle, motion-blurred streaks when spinning.
+    const phase = this.drone.rotor * dir;
+    const blades = spin > 0.5 ? 3 : 1;
+    for (let b = 0; b < blades; b++) {
+      for (const k of [0, Math.PI]) {
+        const a = phase + k + b * 0.35 * dir;
+        const tip = project(cam, add(c, add(mul(fwd, Math.cos(a) * r * 0.96), mul(left, Math.sin(a) * r * 0.96))));
+        const hub = project(cam, c);
+        ctx.strokeStyle = rgba("#dbe6f2", spin > 0.5 ? 0.22 - b * 0.06 : 0.85);
+        ctx.lineWidth = Math.max(1.2, 0.016 * hub.s);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(hub.x, hub.y);
+        ctx.lineTo(tip.x, tip.y);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Launch pad: ring + "H" on the floor at home. */
+  private drawPad(cam: Camera, home: { x: number; y: number }, accent: string): void {
+    const { ctx } = this;
+    const c = v3(home.x, home.y, 0.003);
+    ctx.save();
+    floorCirclePath(ctx, cam, c, 0.38);
+    ctx.fillStyle = "rgba(30,44,60,0.55)";
+    ctx.fill();
+    ctx.strokeStyle = rgba(accent, 0.55);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    floorCirclePath(ctx, cam, c, 0.3);
+    ctx.strokeStyle = "rgba(231,238,247,0.18)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    const P = (x: number, y: number) => project(cam, v3(c.x + x, c.y + y, 0.004));
+    ctx.strokeStyle = "rgba(231,238,247,0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (const [a, b] of [
+      [P(-0.1, -0.12), P(0.1, -0.12)],
+      [P(-0.1, 0.12), P(0.1, 0.12)],
+      [P(0, -0.12), P(0, 0.12)],
+    ] as const) {
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Geofence footprint on the floor. */
+  private drawFenceFloor(cam: Camera, env: DroneEnvelope): void {
+    const { ctx } = this;
+    const f = env.fence;
+    const pts = [
+      v3(f.min.x, f.min.y, 0.002),
+      v3(f.max.x, f.min.y, 0.002),
+      v3(f.max.x, f.max.y, 0.002),
+      v3(f.min.x, f.max.y, 0.002),
+    ].map((q) => project(cam, q));
+    if (pts.some((q) => q.d < 0.3)) return;
+    ctx.save();
+    ctx.beginPath();
+    pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+    ctx.closePath();
+    ctx.fillStyle = "rgba(61,214,198,0.035)";
+    ctx.fill();
+    ctx.setLineDash([7, 6]);
+    ctx.lineDashOffset = -this.t * 10;
+    ctx.strokeStyle = "rgba(61,214,198,0.55)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Geofence cage: corner posts up to the ceiling, ceiling frame, labels. */
+  private drawFenceCage(cam: Camera, env: DroneEnvelope): void {
+    const { ctx } = this;
+    const f = env.fence;
+    const top = Math.min(env.maxAltitude, f.max.z);
+    const corners = [
+      v3(f.min.x, f.min.y, 0),
+      v3(f.max.x, f.min.y, 0),
+      v3(f.max.x, f.max.y, 0),
+      v3(f.min.x, f.max.y, 0),
+    ];
+    const base = corners.map((q) => project(cam, q));
+    const roof = corners.map((q) => project(cam, v3(q.x, q.y, top)));
+    if (base.some((q) => q.d < 0.3)) return;
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const g = ctx.createLinearGradient(base[i]!.x, base[i]!.y, roof[i]!.x, roof[i]!.y);
+      g.addColorStop(0, "rgba(61,214,198,0.45)");
+      g.addColorStop(1, "rgba(61,214,198,0.08)");
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(base[i]!.x, base[i]!.y);
+      ctx.lineTo(roof[i]!.x, roof[i]!.y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([3, 6]);
+    ctx.strokeStyle = "rgba(61,214,198,0.22)";
+    ctx.beginPath();
+    roof.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = `600 10px ${FONT_MONO}`;
+    ctx.fillStyle = "rgba(61,214,198,0.75)";
+    const lab = roof[3]!;
+    ctx.fillText(`CEILING ${top.toFixed(1)} m`, lab.x + 6, lab.y - 4);
+    const fl = base[0]!;
+    ctx.fillText(`GEOFENCE "${f.id}"`, fl.x + 6, fl.y + 14);
+    ctx.restore();
+  }
+
+  /** Dashed vertical from the drone to the floor, with height and floor tick. */
+  private drawAltitudeStem(cam: Camera, p: V3, alt: number, env: DroneEnvelope | null): void {
+    const { ctx } = this;
+    const a = project(cam, v3(p.x, p.y, 0.003));
+    const b = project(cam, v3(p.x, p.y, p.z));
+    ctx.save();
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = "rgba(231,238,247,0.35)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (env) {
+      const fz = project(cam, v3(p.x, p.y, env.minAltitude));
+      ctx.strokeStyle = rgba(COL.warn, 0.7);
+      ctx.beginPath();
+      ctx.moveTo(fz.x - 6, fz.y);
+      ctx.lineTo(fz.x + 6, fz.y);
+      ctx.stroke();
+    }
+    const m = project(cam, v3(p.x, p.y, p.z / 2));
+    ctx.font = `600 10px ${FONT_MONO}`;
+    ctx.fillStyle = "rgba(231,238,247,0.75)";
+    ctx.fillText(`${alt.toFixed(2)} m`, m.x + 7, m.y + 3);
+    ctx.restore();
+  }
+
+  /** Crosshair at a 3D flight target with a dashed path from the drone. */
+  private drawFlightTarget(cam: Camera, from: V3, to: V3): void {
+    const { ctx } = this;
+    const A = project(cam, from);
+    const B = project(cam, to);
+    const F = project(cam, v3(to.x, to.y, 0.003));
+    ctx.save();
+    ctx.setLineDash([5, 6]);
+    ctx.lineDashOffset = -this.t * 20;
+    ctx.strokeStyle = rgba(COL.accent, 0.6);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(A.x, A.y);
+    ctx.lineTo(B.x, B.y);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(COL.accent, 0.25);
+    ctx.beginPath();
+    ctx.moveTo(B.x, B.y);
+    ctx.lineTo(F.x, F.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const r = Math.max(5, 0.09 * B.s);
+    ctx.strokeStyle = rgba(COL.accent, 0.9);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(B.x, B.y, r, 0, Math.PI * 2);
+    ctx.moveTo(B.x - r - 5, B.y);
+    ctx.lineTo(B.x - r + 3, B.y);
+    ctx.moveTo(B.x + r - 3, B.y);
+    ctx.lineTo(B.x + r + 5, B.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawRigLabels(cam: Camera, humanHead: V3, robotHead: V3, accent: string): void {
     const { ctx } = this;
     const hl = project(cam, add(humanHead, v3(0, 0, 0.24)));
@@ -1682,9 +2112,14 @@ export class RobotViz {
   private drawSchema(state: RobotState, vc: VizContext): void {
     const { ctx, W, H } = this;
     const arm = vc.backend === "simulated-arm";
-    const scale = arm ? H / 1.55 : H / 3.2;
-    const cx0 = arm ? 0.25 : this.camX - 0.1;
-    const cy0 = arm ? 0.15 : this.base.y + 0.2;
+    const droneMode = vc.backend === "simulated-drone";
+    const env = vc.droneEnvelope ?? null;
+    const fenceSpan = env
+      ? Math.max(env.fence.max.x - env.fence.min.x, env.fence.max.y - env.fence.min.y)
+      : 5;
+    const scale = arm ? H / 1.55 : droneMode ? Math.min(H, W * 0.8) / (fenceSpan + 1.4) : H / 3.2;
+    const cx0 = arm ? 0.25 : droneMode && env ? (env.fence.min.x + env.fence.max.x) / 2 : this.camX - 0.1;
+    const cy0 = arm ? 0.15 : droneMode && env ? (env.fence.min.y + env.fence.max.y) / 2 : this.base.y + 0.2;
     const X = (x: number) => W / 2 + (x - cx0) * scale;
     const Y = (y: number) => H / 2 - (y - cy0) * scale;
 
@@ -1695,13 +2130,13 @@ export class RobotViz {
     ctx.fillRect(0, 0, W, H);
 
     // Grid
-    const step = 0.1;
+    const step = droneMode ? 0.5 : 0.1;
     const xMin = cx0 - W / 2 / scale;
     const xMax = cx0 + W / 2 / scale;
     const yMin = cy0 - H / 2 / scale;
     const yMax = cy0 + H / 2 / scale;
     for (let x = Math.floor(xMin / step) * step; x <= xMax; x += step) {
-      const major = Math.abs(Math.round(x / step) % 5) === 0;
+      const major = Math.abs(Math.round(x / step) % (droneMode ? 2 : 5)) === 0;
       ctx.strokeStyle = major ? "rgba(80,140,175,0.22)" : "rgba(80,140,175,0.08)";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1710,7 +2145,7 @@ export class RobotViz {
       ctx.stroke();
     }
     for (let y = Math.floor(yMin / step) * step; y <= yMax; y += step) {
-      const major = Math.abs(Math.round(y / step) % 5) === 0;
+      const major = Math.abs(Math.round(y / step) % (droneMode ? 2 : 5)) === 0;
       ctx.strokeStyle = major ? "rgba(80,140,175,0.22)" : "rgba(80,140,175,0.08)";
       ctx.beginPath();
       ctx.moveTo(0, Y(y));
@@ -1731,6 +2166,33 @@ export class RobotViz {
     ctx.fillText("+x", X(0.26), Y(0) + 4);
     ctx.fillStyle = "rgba(93,222,160,0.8)";
     ctx.fillText("+y", X(0) - 8, Y(0.27));
+
+    // Drone geofence + launch pad
+    if (droneMode && env) {
+      const f = env.fence;
+      ctx.save();
+      ctx.fillStyle = "rgba(61,214,198,0.04)";
+      ctx.fillRect(X(f.min.x), Y(f.max.y), (f.max.x - f.min.x) * scale, (f.max.y - f.min.y) * scale);
+      ctx.setLineDash([8, 5]);
+      ctx.strokeStyle = "rgba(61,214,198,0.7)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(X(f.min.x), Y(f.max.y), (f.max.x - f.min.x) * scale, (f.max.y - f.min.y) * scale);
+      ctx.setLineDash([]);
+      ctx.font = `600 10px ${FONT_MONO}`;
+      ctx.fillStyle = "rgba(61,214,198,0.85)";
+      ctx.fillText(`GEOFENCE "${f.id}" · ${env.minAltitude}–${env.maxAltitude} m`, X(f.min.x) + 6, Y(f.max.y) + 14);
+      const home = droneOf(state)?.home ?? v3(0, 0, 0);
+      ctx.strokeStyle = "rgba(231,238,247,0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(X(home.x), Y(home.y), 0.38 * scale, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(231,238,247,0.55)";
+      ctx.textAlign = "center";
+      ctx.fillText("H", X(home.x), Y(home.y) + 4);
+      ctx.textAlign = "left";
+      ctx.restore();
+    }
 
     // Keep-out
     for (const zone of vc.keepOut) {
@@ -1757,7 +2219,7 @@ export class RobotViz {
       ctx.strokeRect(kx, ky, kw, kh);
       ctx.setLineDash([]);
       ctx.fillStyle = "rgba(255,138,149,0.85)";
-      ctx.fillText("KEEP-OUT", kx + 6, ky + 14);
+      ctx.fillText(droneMode ? `KEEP-OUT · 0–${zone.max.z.toFixed(1)} m` : "KEEP-OUT", kx + 6, ky + 14);
     }
 
     const pal = this.palette(vc);
@@ -1810,7 +2272,37 @@ export class RobotViz {
       ctx.restore();
     }
 
-    if (arm) {
+    if (droneMode) {
+      const t = droneOf(state);
+      if (vc.goal) {
+        ctx.strokeStyle = rgba(vc.pending ? COL.warn : COL.accent, 0.8);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(X(vc.goal.x), Y(vc.goal.y), 12, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (t?.target) {
+        ctx.save();
+        ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = rgba(COL.accent, 0.7);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(X(ee.x), Y(ee.y));
+        ctx.lineTo(X(t.target.x), Y(t.target.y));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(X(t.target.x), Y(t.target.y), 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const hx = X(this.human.p.x);
+      const hy = Y(this.human.p.y);
+      ball(ctx, { x: hx, y: hy, s: 1, d: 1 }, 10, "#5b4fa8");
+      ctx.fillStyle = "rgba(201,191,255,0.85)";
+      ctx.font = `600 9px ${FONT_MONO}`;
+      ctx.fillText("OPERATOR", hx + 14, hy + 3);
+    } else if (arm) {
       for (const tb of ARM_TABLES) {
         ctx.fillStyle = "rgba(58,74,94,0.5)";
         ctx.strokeStyle = "rgba(138,160,184,0.35)";
@@ -1909,10 +2401,12 @@ export class RobotViz {
     }
 
     // EE marker: size + halo from height
-    const closed = this.grip < 0.35;
+    const closed = this.grip < 0.35 && !droneMode;
     const exs = X(ee.x);
     const eys = Y(ee.y);
+    if (droneMode) this.drawDroneTopDown(exs, eys, scale, pal.accent, droneOf(state));
     ctx.save();
+    if (droneMode) ctx.globalAlpha = 0;
     ctx.shadowColor = closed ? COL.warn : COL.ok;
     ctx.shadowBlur = 14;
     ctx.fillStyle = closed ? COL.warn : COL.ok;
@@ -1920,17 +2414,19 @@ export class RobotViz {
     ctx.arc(exs, eys, 6 + ee.z * 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = rgba(closed ? COL.warn : COL.ok, 0.4);
-    ctx.beginPath();
-    ctx.arc(exs, eys, 14 + ee.z * 10, 0, Math.PI * 2);
-    ctx.stroke();
+    if (!droneMode) {
+      ctx.strokeStyle = rgba(closed ? COL.warn : COL.ok, 0.4);
+      ctx.beginPath();
+      ctx.arc(exs, eys, 14 + ee.z * 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     if (vc.pending) this.drawPendingRing({ x: exs, y: eys, s: 1, d: 1 });
 
     // Height gauge
     const gx = W - 34;
     const gy0 = 70;
     const gh = H - 150;
-    const zMax = arm ? 0.8 : 1.8;
+    const zMax = arm ? 0.8 : droneMode ? (env?.maxAltitude ?? 3) + 0.5 : 1.8;
     roundRect(ctx, gx - 5, gy0, 10, gh, 5);
     ctx.fillStyle = "rgba(14,21,32,0.9)";
     ctx.fill();
@@ -1946,8 +2442,26 @@ export class RobotViz {
     ctx.font = `600 9px ${FONT_MONO}`;
     ctx.fillStyle = COL.muted;
     ctx.textAlign = "center";
-    ctx.fillText("z", gx, gy0 - 8);
+    ctx.fillText(droneMode ? "alt" : "z", gx, gy0 - 8);
     ctx.fillText(ee.z.toFixed(2), gx, gy0 + gh + 14);
+    if (droneMode && env) {
+      // Floor and ceiling ticks on the gauge
+      for (const [zv, col, label] of [
+        [env.maxAltitude, COL.danger, "ceil"],
+        [env.minAltitude, COL.warn, "floor"],
+      ] as const) {
+        const yy = gy0 + gh * (1 - clamp(zv / zMax, 0, 1));
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(gx - 9, yy);
+        ctx.lineTo(gx + 9, yy);
+        ctx.stroke();
+        ctx.textAlign = "right";
+        ctx.fillStyle = col;
+        ctx.fillText(label, gx - 12, yy + 3);
+      }
+    }
     ctx.textAlign = "left";
 
     // Scale bar
@@ -1957,14 +2471,64 @@ export class RobotViz {
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(sbx, sby);
-    ctx.lineTo(sbx + 0.5 * scale, sby);
+    const sbm = droneMode ? 1 : 0.5;
+    ctx.lineTo(sbx + sbm * scale, sby);
     ctx.moveTo(sbx, sby - 4);
     ctx.lineTo(sbx, sby + 4);
-    ctx.moveTo(sbx + 0.5 * scale, sby - 4);
-    ctx.lineTo(sbx + 0.5 * scale, sby + 4);
+    ctx.moveTo(sbx + sbm * scale, sby - 4);
+    ctx.lineTo(sbx + sbm * scale, sby + 4);
     ctx.stroke();
     ctx.fillStyle = "rgba(231,238,247,0.7)";
-    ctx.fillText("0.5 m", sbx + 4, sby - 7);
+    ctx.fillText(`${sbm} m`, sbx + 4, sby - 7);
+  }
+
+  /** Top-down quadrotor glyph: X frame, rotor circles, heading arrow, altitude halo. */
+  private drawDroneTopDown(x: number, y: number, scale: number, accent: string, t: DroneTelemetry | null): void {
+    const { ctx } = this;
+    const alt = t?.altitude ?? 0;
+    const arm = 0.27 * scale;
+    ctx.save();
+    // Altitude halo (bigger when higher)
+    ctx.strokeStyle = rgba(COL.ok, 0.35);
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.arc(x, y, arm + 8 + alt * 8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.translate(x, y);
+    ctx.rotate(-this.yaw);
+    ctx.strokeStyle = "#cfd8e3";
+    ctx.lineWidth = 4;
+    ctx.lineCap = "round";
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + (i * Math.PI) / 2;
+      const hx = Math.cos(a) * arm;
+      const hy = -Math.sin(a) * arm;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(hx, hy, 0.13 * scale, 0, Math.PI * 2);
+      ctx.fillStyle = rgba("#9fb4c8", 0.08 + 0.18 * this.drone.spin);
+      ctx.fill();
+      ctx.strokeStyle = rgba(Math.cos(a) > 0 ? accent : COL.danger, 0.7);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.strokeStyle = "#cfd8e3";
+      ctx.lineWidth = 4;
+    }
+    ctx.fillStyle = "#cfd8e3";
+    roundRect(ctx, -0.12 * scale, -0.085 * scale, 0.24 * scale, 0.17 * scale, 4);
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(0.2 * scale + 6, 0);
+    ctx.lineTo(0.2 * scale - 2, -6);
+    ctx.lineTo(0.2 * scale - 2, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   // ── HUD ──
@@ -1972,6 +2536,8 @@ export class RobotViz {
     const { ctx, W, H } = this;
     const pal = this.palette(vc);
     const arm = vc.backend === "simulated-arm";
+    const droneMode = vc.backend === "simulated-drone";
+    const drone = droneMode ? droneOf(state) : null;
     const compact = W < 560;
 
     // Vignette
@@ -1983,8 +2549,8 @@ export class RobotViz {
 
     // Top-left title
     const title = compact
-      ? `${arm ? "ARM" : "HUMANOID"} · ${mode === "schema" ? "TOP" : "2.5D"}`
-      : `${arm ? "SIM ARM · 6-DOF" : "SIM HUMANOID"} · ${mode === "schema" ? "TOP-DOWN" : "2.5D"}`;
+      ? `${arm ? "ARM" : droneMode ? "DRONE" : "HUMANOID"} · ${mode === "schema" ? "TOP" : "2.5D"}`
+      : `${arm ? "SIM ARM · 6-DOF" : droneMode ? "SIM DRONE · QUADROTOR" : "SIM HUMANOID"} · ${mode === "schema" ? "TOP-DOWN" : "2.5D"}`;
     pill(ctx, 10, 10, title, COL.text, { dot: true, size: compact ? 9 : 10 });
     ctx.font = `400 10px ${FONT_SANS}`;
     ctx.fillStyle = "rgba(138,160,184,0.55)";
@@ -2003,7 +2569,8 @@ export class RobotViz {
             : state.mode === "disconnected"
               ? COL.dim
               : COL.ok;
-    const w1 = pill(ctx, W - 10, 10, (vc.estop ? "ESTOP" : state.mode).toUpperCase(), modeCol, {
+    const modeText = drone ? (drone.failsafe ? `${drone.failsafe} landing` : drone.flightState.replace("_", " ")) : state.mode;
+    const w1 = pill(ctx, W - 10, 10, (vc.estop ? "ESTOP" : modeText).toUpperCase(), drone?.failsafe ? COL.danger : modeCol, {
       dot: true,
       align: "right",
       size: compact ? 9 : 10,
@@ -2019,9 +2586,13 @@ export class RobotViz {
     const p = state.pose?.position;
     const b = state.basePose?.position;
     const lines: Array<[string, string]> = [
-      ["EE", p ? `${p.x.toFixed(2)}  ${p.y.toFixed(2)}  ${p.z.toFixed(2)}` : "—"],
+      [droneMode ? "POS" : "EE", p ? `${p.x.toFixed(2)}  ${p.y.toFixed(2)}  ${p.z.toFixed(2)}` : "—"],
     ];
-    if (!arm) lines.push(["BASE", b ? `${b.x.toFixed(2)}  ${b.y.toFixed(2)}  ${((this.yaw * 180) / Math.PI).toFixed(0)}°` : "—"]);
+    if (drone) {
+      const v = drone.velocity;
+      lines.push(["ALT", `${drone.altitude.toFixed(2)} m  ${((this.yaw * 180) / Math.PI).toFixed(0)}°  ${Math.hypot(v.x, v.y, v.z).toFixed(1)} m/s`]);
+      lines.push(["STATE", `${drone.flightState.replace("_", " ")}${drone.armed ? " · armed" : " · disarmed"}`]);
+    } else if (!arm) lines.push(["BASE", b ? `${b.x.toFixed(2)}  ${b.y.toFixed(2)}  ${((this.yaw * 180) / Math.PI).toFixed(0)}°` : "—"]);
     if (compact) lines.length = 1;
     const ph = 26 + lines.length * 16 + 18;
     const px = 10;
@@ -2041,14 +2612,29 @@ export class RobotViz {
     });
     const gy = py + 20 + lines.length * 16 + 2;
     ctx.fillStyle = COL.dim;
-    ctx.fillText("GRIP", px + 12, gy + 4);
+    ctx.fillText(drone ? "BATT" : "GRIP", px + 12, gy + 4);
     roundRect(ctx, px + 52, gy - 3, pw - 64, 8, 4);
     ctx.fillStyle = "rgba(36,48,65,0.9)";
     ctx.fill();
-    const gc = this.grip < 0.35 ? COL.warn : COL.ok;
-    roundRect(ctx, px + 52, gy - 3, Math.max(8, (pw - 64) * clamp(this.grip, 0, 1)), 8, 4);
+    const level = drone ? clamp(drone.battery / 100, 0, 1) : clamp(this.grip, 0, 1);
+    const gc = drone
+      ? drone.battery <= 12
+        ? COL.danger
+        : drone.lowBattery
+          ? COL.warn
+          : COL.ok
+      : this.grip < 0.35
+        ? COL.warn
+        : COL.ok;
+    roundRect(ctx, px + 52, gy - 3, Math.max(8, (pw - 64) * level), 8, 4);
     ctx.fillStyle = gc;
     ctx.fill();
+    if (drone && !compact) {
+      ctx.fillStyle = gc;
+      ctx.textAlign = "right";
+      ctx.fillText(`${drone.battery.toFixed(0)}%`, px + pw - 12, gy - 7);
+      ctx.textAlign = "left";
+    }
 
     // Bottom-right skill / confirm
     const sk = vc.skill;
@@ -2153,7 +2739,17 @@ export class RobotViz {
       ctx.fillStyle = "#ffd5da";
       ctx.textAlign = "center";
       ctx.font = `700 ${compact ? 12 : 15}px ${FONT_SANS}`;
-      ctx.fillText(compact ? "EMERGENCY STOP" : "EMERGENCY STOP · motion inhibited", W / 2, y + 27);
+      ctx.fillText(
+        compact
+          ? "EMERGENCY STOP"
+          : droneMode
+            ? drone && drone.flightState !== "landed"
+              ? "EMERGENCY STOP · landing under control"
+              : "EMERGENCY STOP · landed, disarmed"
+            : "EMERGENCY STOP · motion inhibited",
+        W / 2,
+        y + 27
+      );
       ctx.textAlign = "left";
     }
 

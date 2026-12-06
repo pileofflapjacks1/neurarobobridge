@@ -18,6 +18,15 @@ bridge.injectIntention({
 
 Built-in skills: `pick_object`, `place_object`, `hand_over`, `go_to`, `follow_me`, `open_door`, `wait`, `wave`, `push_button`, `pour`, `pick_and_place` (composed).
 
+### Target frames
+
+- An explicit task `position` and a world-object `position` are **world** frame.
+- When neither is given, a skill uses its built-in default hand target, which is **relative to the robot base** (forward, left, height); those steps carry `frame: "base"`. Body-relative deltas (door pull, pour tilt) are always `frame: "base"`.
+- The bridge converts base-frame steps to world with the base pose at execution time, then runs the policy plugins on the world-frame goal. So after the humanoid walks 1 m, `hand_over`'s default present pose is checked against keep-out zones and human capsules where the hand will actually go.
+- Apps that think in body-relative offsets should convert before sending a `position`: `baseToWorld(offset, basePoseOf(bridge.getRobotBackend().getState()))`.
+
+See [architecture: Coordinate frames](architecture.md#coordinate-frames).
+
 ### World context
 
 ```ts
@@ -133,7 +142,7 @@ console.log(result.ok, result.steps);
 
 ## Policy plugins
 
-Policies run **after** core SafetyEngine translation and can deny or patch commands.
+Policies run **after** core SafetyEngine translation and can deny or patch commands. They also run on every skill motion step (`move_to`, `move_delta`, `navigate`) after base-frame targets are resolved to world, so zones and capsules are always compared with world-frame goals. A blocked step fails the skill into `needs_help`.
 
 ```ts
 const bridge = new NeuraRoboBridge({

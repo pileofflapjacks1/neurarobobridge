@@ -6,6 +6,8 @@
 import {
   NeuraRoboBridge,
   registerSkill,
+  baseToWorld,
+  basePoseOf,
   type RobotState,
   type ActiveSkill,
   type ControlMode,
@@ -783,7 +785,9 @@ app.querySelectorAll<HTMLButtonElement>(".skill").forEach((btn) => {
       return;
     }
     const skill = btn.dataset.skill!;
-    const positions: Record<string, { x: number; y: number; z: number }> = {
+    // Hand targets relative to the robot base (forward, left, height). Task positions are
+    // world frame, so convert with the current base pose (identity for the fixed arm).
+    const handOffsets: Record<string, { x: number; y: number; z: number }> = {
       pick_object: { x: 0.35, y: 0.08, z: 0.22 },
       place_object: { x: -0.25, y: 0.12, z: 0.22 },
       wave: { x: 0.3, y: 0.15, z: 0.55 },
@@ -803,7 +807,9 @@ app.querySelectorAll<HTMLButtonElement>(".skill").forEach((btn) => {
           : { x: -0.2, y: 0.32, z: 0 }
         : skill === "follow_me"
           ? { x: (base?.x ?? 0) + 1, y: base?.y ?? 0, z: 0 }
-          : positions[skill];
+          : handOffsets[skill]
+            ? baseToWorld(handOffsets[skill]!, basePoseOf(lastState))
+            : undefined;
     if ((skill === "go_to" || skill === "follow_me") && position) {
       vizGoal = { x: position.x, y: position.y };
     }

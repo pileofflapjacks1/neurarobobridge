@@ -28,6 +28,13 @@ export interface RobotCommand {
   kind: RobotCommandKind;
   /** Target pose for move commands. */
   pose?: Pose;
+  /**
+   * Frame of `pose`. Default "world". "base" means relative to the mobile base
+   * (origin at basePose, rotated by base yaw). The bridge resolves "base" to
+   * "world" before policies and backends see the command; backends receive
+   * world-frame poses only. See src/robot/frames.ts.
+   */
+  frame?: "world" | "base";
   /** Joint targets in radians (if joint-space control). */
   joints?: number[];
   /** Gripper open fraction 0 (closed) – 1 (open). */

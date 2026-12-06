@@ -785,15 +785,14 @@ export class RobotViz {
     const speed = dt > 0 ? moved / dt : 0;
     this.gait += (moved / 0.3) * Math.PI;
     this.gaitAmt = lerp(this.gaitAmt, clamp(speed / 0.25, 0, 1), 1 - Math.exp(-dt * 8));
+    // The sim turns the base toward its goal while walking, so its yaw is the heading.
+    // Smooth with the same rate as base and hand so the body stays aligned with the hand.
     const simYaw = Number((state.meta as { baseYaw?: number } | undefined)?.baseYaw ?? 0);
-    // Face travel direction while walking; settle back to sim yaw when stopped.
-    const heading = moved > 1e-4 ? Math.atan2(this.base.y - prevBase.y, this.base.x - prevBase.x) : simYaw;
-    const wantYaw = this.gaitAmt > 0.25 ? heading : simYaw;
-    this.yaw = angleLerp(this.yaw, wantYaw, 1 - Math.exp(-dt * 5));
+    this.yaw = angleLerp(this.yaw, simYaw, k);
     this.camX = lerp(this.camX, this.base.x + 0.35, 1 - Math.exp(-dt * 2.5));
 
     // EE trail (world)
-    const eeW = this.eeWorld(vc);
+    const eeW = this.eeWorld();
     const lastT = this.trail[this.trail.length - 1];
     if (!lastT || len(sub(lastT, eeW)) > 0.008) {
       this.trail.push(eeW);
@@ -811,7 +810,7 @@ export class RobotViz {
         }
         if (sk.name === "hand_over") {
           this.parcel = { alpha: this.parcel.alpha, toHuman: 0 };
-          this.human.target = v3(this.base.x + 0.78, this.base.y - 0.08, 0);
+          this.human.target = add(this.base, rotZ(v3(0.78, -0.08, 0), this.yaw));
         }
       }
       this.lastSkillKey = key;
@@ -879,11 +878,9 @@ export class RobotViz {
     return 0;
   }
 
-  /** EE in world. The humanoid sim reports the hand in the body frame. */
-  private eeWorld(vc: VizContext): V3 {
-    const e = this.ee ?? v3(0.3, 0, 0.4);
-    if (vc.backend === "simulated-arm") return e;
-    return add(this.base, rotZ(e, this.yaw));
+  /** EE in world. Both sims report `pose` in the world frame (the humanoid carries its hand as it walks). */
+  private eeWorld(): V3 {
+    return this.ee ?? v3(0.3, 0, 0.4);
   }
 
   private palette(vc: VizContext): { glow: number; estop: boolean; accent: string } {
@@ -964,7 +961,7 @@ export class RobotViz {
   /** Human proximity capsules: body proxy, hard block shell, soft slow shell. */
   private pushProximity(cam: Camera, items: Item[], vc: VizContext): void {
     const { ctx } = this;
-    const ee = this.eeWorld(vc);
+    const ee = this.eeWorld();
     const now = performance.now();
     for (const z of vc.proximity.map(proxShells)) {
       const d = len(sub(ee, z.c));
@@ -1521,7 +1518,7 @@ export class RobotViz {
       hair: "#000",
       glow: pal.glow,
     };
-    const eeW = this.eeWorld(vc);
+    const eeW = this.eeWorld();
     const robot = buildRig(ctx, cam, items, {
       base: this.base,
       yaw: this.yaw,
@@ -1749,7 +1746,7 @@ export class RobotViz {
     ctx.fillText("KEEP-OUT", kx + 6, ky + 14);
 
     const pal = this.palette(vc);
-    const ee = this.eeWorld(vc);
+    const ee = this.eeWorld();
 
     // Human proximity (top-down slice through the shells)
     const now = performance.now();

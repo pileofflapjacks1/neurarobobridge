@@ -170,6 +170,93 @@ export function buildBlackBox(
   };
 }
 
+/** Diff summary between two black-box exports. */
+export interface BlackBoxDiff {
+  commandCountDelta: number;
+  intentionCountDelta: number;
+  safetyCountDelta: number;
+  estopCountDelta: number;
+  /** Command kinds present in A but not B (multiset excess). */
+  commandsOnlyInA: string[];
+  commandsOnlyInB: string[];
+  /** Safety reasons with count deltas (nonzero only). */
+  safetyReasonDeltas: Array<{ reason: string; delta: number }>;
+  /** whyItMoved summary lines that differ. */
+  motionSummaryDelta: {
+    onlyInA: string[];
+    onlyInB: string[];
+  };
+  /** True when motion narratives and safety tops match. */
+  equivalent: boolean;
+}
+
+/**
+ * Compare two black-box sessions for lab A/B and regression checks.
+ */
+export function compareBlackBoxes(
+  a: SessionBlackBox,
+  b: SessionBlackBox
+): BlackBoxDiff {
+  const commandsOnlyInA = multisetExcess(
+    a.whyItMoved.map((w) => w.commandKind),
+    b.whyItMoved.map((w) => w.commandKind)
+  );
+  const commandsOnlyInB = multisetExcess(
+    b.whyItMoved.map((w) => w.commandKind),
+    a.whyItMoved.map((w) => w.commandKind)
+  );
+
+  const reasonMap = new Map<string, number>();
+  for (const r of a.summary.topSafetyReasons) {
+    reasonMap.set(r.reason, (reasonMap.get(r.reason) ?? 0) + r.count);
+  }
+  for (const r of b.summary.topSafetyReasons) {
+    reasonMap.set(r.reason, (reasonMap.get(r.reason) ?? 0) - r.count);
+  }
+  const safetyReasonDeltas = [...reasonMap.entries()]
+    .filter(([, delta]) => delta !== 0)
+    .map(([reason, delta]) => ({ reason, delta }))
+    .sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
+
+  const summariesA = a.whyItMoved.map((w) => w.summary);
+  const summariesB = b.whyItMoved.map((w) => w.summary);
+  const motionSummaryDelta = {
+    onlyInA: multisetExcess(summariesA, summariesB),
+    onlyInB: multisetExcess(summariesB, summariesA),
+  };
+
+  const equivalent =
+    commandsOnlyInA.length === 0 &&
+    commandsOnlyInB.length === 0 &&
+    safetyReasonDeltas.length === 0 &&
+    motionSummaryDelta.onlyInA.length === 0 &&
+    motionSummaryDelta.onlyInB.length === 0;
+
+  return {
+    commandCountDelta: a.summary.commandCount - b.summary.commandCount,
+    intentionCountDelta: a.summary.intentionCount - b.summary.intentionCount,
+    safetyCountDelta: a.summary.safetyCount - b.summary.safetyCount,
+    estopCountDelta: a.summary.estopCount - b.summary.estopCount,
+    commandsOnlyInA,
+    commandsOnlyInB,
+    safetyReasonDeltas,
+    motionSummaryDelta,
+    equivalent,
+  };
+}
+
+function multisetExcess(left: string[], right: string[]): string[] {
+  const bag = new Map<string, number>();
+  for (const x of right) bag.set(x, (bag.get(x) ?? 0) + 1);
+  const out: string[] = [];
+  for (const x of left) {
+    const n = bag.get(x) ?? 0;
+    if (n > 0) bag.set(x, n - 1);
+    else out.push(x);
+  }
+  return out;
+}
+
 /** Pretty text report for download / clipboard. */
 export function formatBlackBoxReport(box: SessionBlackBox): string {
   const lines = [

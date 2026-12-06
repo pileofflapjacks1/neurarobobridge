@@ -2,7 +2,13 @@
  * Built-in world / interaction constraint policies.
  */
 
-import type { SafetyPolicy, PolicyContext, PolicyResult, Zone3 } from "./types.js";
+import type {
+  SafetyPolicy,
+  PolicyContext,
+  PolicyResult,
+  Zone3,
+  ProximityCapsule,
+} from "./types.js";
 import type { Vec3 } from "../types/intention.js";
 import type { NavigatePayload, MovePayload } from "../types/intention.js";
 import type { TaskPayload } from "../types/task.js";
@@ -169,6 +175,76 @@ export function createNoFreeMoveDuringSkillPolicy(): SafetyPolicy {
           message: "Free move blocked during active skill — use modulate or cancel",
         };
       }
+      return { allow: true };
+    },
+  };
+}
+
+function dist3(a: Vec3, b: Vec3): number {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const dz = a.z - b.z;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+/**
+ * Human / obstacle proximity: hard-block goals inside capsules;
+ * optionally clamp speed in a soft shell (assistive-arm safety).
+ */
+export function createHumanProximityPolicy(
+  capsules: ProximityCapsule[]
+): SafetyPolicy {
+  return {
+    id: "human_proximity",
+    name: "Human proximity",
+    evaluate(ctx: PolicyContext): PolicyResult {
+      if (!capsules.length) return { allow: true };
+      const goal =
+        goalFromIntention(ctx) ??
+        ctx.robotState.pose?.position ??
+        ctx.robotState.basePose?.position;
+      if (!goal) return { allow: true };
+
+      let softClamp = 1;
+      let softHit: string | undefined;
+
+      for (const c of capsules) {
+        const radius = c.radius ?? 0.3;
+        const clearance = c.minClearance ?? 0.15;
+        const hard = radius + clearance;
+        const d = dist3(goal, c.center);
+
+        if (d < hard) {
+          return {
+            allow: false,
+            reason: "policy_violation",
+            severity: "warning",
+            message: `Goal within ${hard.toFixed(2)}m of proximity capsule "${c.id}" (d=${d.toFixed(3)}m)`,
+          };
+        }
+
+        const soft = c.softRadius ?? hard + 0.25;
+        if (d < soft) {
+          const maxSpeed = c.maxSpeed ?? 0.25;
+          if (maxSpeed < softClamp) {
+            softClamp = maxSpeed;
+            softHit = c.id;
+          }
+        }
+      }
+
+      if (softHit && softClamp < 1 && ctx.command) {
+        const current = ctx.command.speed ?? 1;
+        if (current > softClamp) {
+          return {
+            allow: true,
+            severity: "info",
+            message: `Speed clamped to ${softClamp} near "${softHit}"`,
+            patchCommand: { speed: softClamp },
+          };
+        }
+      }
+
       return { allow: true };
     },
   };

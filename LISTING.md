@@ -7,7 +7,7 @@ Use this when uploading or seeding **NeuraRoboBridge** on [NeuraBeach](https://n
 | Field | Value |
 |-------|--------|
 | Title | NeuraRoboBridge |
-| Version | 0.3.7 |
+| Version | 0.4.2 |
 | Category | Research Utility |
 | License | MIT |
 | Language | TypeScript |
@@ -18,7 +18,7 @@ Use this when uploading or seeding **NeuraRoboBridge** on [NeuraBeach](https://n
 
 ## Short description (≤280)
 
-BCI-to-robot middleware for TypeScript: neural intentions → safe robot commands. Simulator arm/humanoid, skill runtime, policy plugins, optional Neurabridge adapter. Computer-side / research only — not implant software.
+BCI-to-robot middleware for TypeScript: neural intentions → safe robot commands. LSL + motor-cortex-shaped streams, skill graphs, ROS2 envelopes, simulators. Computer-side / research only — not implant software.
 
 ## Suite role
 

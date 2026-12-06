@@ -54,9 +54,10 @@ NeuralIntention ──onIntention──▶ NeuraRoboBridge
 | `src/core/Logger.ts` | Level-filtered console logging |
 | `src/core/defaults.ts` | Default safety, workspace, arm, simulator configs |
 | `src/safety/SafetyEngine.ts` | Gates, e-stop, rate limits, workspace clamp |
-| `src/bci/` | BCI backend interface, registry, simulator, manual, playback, scenarios |
-| `src/robot/` | Robot backend interface, registry, arm, humanoid, null |
-| `src/recording/` | In-memory session capture |
+| `src/bci/` | BCI backends: simulator, manual, playback, LSL, decoded-intent-stream, scenarios |
+| `src/robot/` | Robot backends: arm, humanoid, null, ros2-topics |
+| `src/skills/` | Skill runtime, composition, world context, builtins |
+| `src/recording/` | Session capture + black-box export/diff |
 
 ## Key types
 

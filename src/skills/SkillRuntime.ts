@@ -18,6 +18,7 @@ import type {
   SkillRuntimeOptions,
   SkillStep,
 } from "./types.js";
+import type { WorldContext } from "./world.js";
 import { getSkill } from "./SkillRegistry.js";
 
 const DEFAULT_MOD: SkillModulation = {
@@ -74,6 +75,7 @@ export class SkillRuntime {
     robotState: RobotState;
     capabilities: RobotCapabilities | null;
     definition?: SkillDefinition;
+    world?: WorldContext | null;
   }): { ok: true; skill: ActiveSkill } | { ok: false; reason: string } {
     const def = input.definition ?? getSkill(input.skillName);
     if (!def) {
@@ -111,6 +113,7 @@ export class SkillRuntime {
       robotState: input.robotState,
       capabilities: input.capabilities,
       modulation: this.modulation,
+      world: input.world ?? null,
     };
 
     let steps: SkillStep[];

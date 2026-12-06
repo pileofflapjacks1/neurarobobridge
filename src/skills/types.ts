@@ -8,6 +8,7 @@ import type { TaskName } from "../types/task.js";
 import type { RobotCommand, RobotState } from "../types/robot.js";
 import type { RobotCapabilities } from "../types/capabilities.js";
 import type { ModulatePayload } from "../types/task.js";
+import type { WorldContext } from "./world.js";
 
 /** Why a skill failed or needs human help. */
 export type SkillFailureKind =
@@ -58,6 +59,8 @@ export interface SkillContext {
   robotState: RobotState;
   capabilities: RobotCapabilities | null;
   modulation: SkillModulation;
+  /** Optional scene / affordance snapshot for planning. */
+  world?: WorldContext | null;
 }
 
 /** Pluggable skill definition. */

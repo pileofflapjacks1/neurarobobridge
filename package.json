@@ -1,6 +1,6 @@
 {
   "name": "neurarobobridge",
-  "version": "0.3.7",
+  "version": "0.4.2",
   "description": "Production-quality BCI-to-Robot connector / middleware. Translates high-level neural intentions into safe robot control commands with simulator-first development.",
   "license": "MIT",
   "author": "NeuraRoboBridge Contributors",
@@ -62,6 +62,7 @@
     "example:safety": "tsx examples/vanilla/safety-demo.ts",
     "example:humanoid": "tsx examples/vanilla/humanoid-tasks.ts",
     "example:skills": "tsx examples/vanilla/skills-and-policies.ts",
+    "example:stream": "tsx examples/vanilla/decoded-stream-and-ros2.ts",
     "prepublishOnly": "npm run build && npm test"
   },
   "devDependencies": {

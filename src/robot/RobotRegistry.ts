@@ -4,6 +4,7 @@ import type { Logger } from "../core/Logger.js";
 import { SimulatedArmBackend } from "./SimulatedArmBackend.js";
 import { SimulatedHumanoidBackend } from "./SimulatedHumanoidBackend.js";
 import { NullRobotBackend } from "./NullRobotBackend.js";
+import { Ros2TopicBackend } from "./Ros2TopicBackend.js";
 
 export type RobotBackendFactory = (
   config: NeuraRoboBridgeConfig,
@@ -61,6 +62,16 @@ export function registerBuiltinRobotBackends(): void {
 
   registerRobotBackend("null", (_config, log) => {
     return new NullRobotBackend(log);
+  });
+
+  registerRobotBackend("ros2-topics", (config, log) => {
+    return new Ros2TopicBackend(
+      {
+        topics: config.ros2?.topics,
+        frameId: config.ros2?.frameId,
+      },
+      log
+    );
   });
 }
 

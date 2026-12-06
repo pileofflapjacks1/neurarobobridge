@@ -28,4 +28,23 @@ export {
   openDoorSkill,
   waitSkill,
   waveSkill,
+  pushButtonSkill,
+  pourSkill,
 } from "./builtinSkills.js";
+export {
+  composeSkills,
+  checkPreconditions,
+  pickAndPlaceSkill,
+} from "./compose.js";
+export type {
+  SkillPrecondition,
+  SkillGraphNode,
+  ComposeSkillsOptions,
+} from "./compose.js";
+export {
+  emptyWorld,
+  findWorldObject,
+  resolveTargetPosition,
+  hasAffordance,
+} from "./world.js";
+export type { WorldObject, WorldContext } from "./world.js";

@@ -8,6 +8,23 @@ export {
 export type { RobotBackendFactory } from "./RobotRegistry.js";
 export { SimulatedArmBackend } from "./SimulatedArmBackend.js";
 export { SimulatedHumanoidBackend } from "./SimulatedHumanoidBackend.js";
+export {
+  SimulatedDroneBackend,
+  DEFAULT_SIMULATED_DRONE,
+} from "./SimulatedDroneBackend.js";
+export {
+  droneTelemetryOf,
+  droneIntentOf,
+  isAirborne,
+  DRONE_CUSTOM_COMMANDS,
+} from "./drone.js";
+export type {
+  DroneTelemetry,
+  DroneFlightState,
+  DroneFailsafeReason,
+  DroneIntent,
+  DroneCustomCommand,
+} from "./drone.js";
 export { NullRobotBackend } from "./NullRobotBackend.js";
 export {
   Ros2TopicBackend,

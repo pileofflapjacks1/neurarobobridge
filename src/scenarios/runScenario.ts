@@ -3,6 +3,7 @@
  */
 
 import { NeuraRoboBridge } from "../core/NeuraRoboBridge.js";
+import { droneTelemetryOf } from "../robot/drone.js";
 import type {
   GoldenScenario,
   ScenarioExpectation,
@@ -180,6 +181,29 @@ function checkExpect(
           );
         }
         break;
+      case "drone": {
+        const t = droneTelemetryOf(bridge.getRobotState());
+        if (!t) {
+          errors.push("expected drone telemetry, robot publishes none");
+          break;
+        }
+        if (exp.flightState !== undefined && t.flightState !== exp.flightState) {
+          errors.push(`expected drone flightState=${exp.flightState}, got ${t.flightState}`);
+        }
+        if (exp.armed !== undefined && t.armed !== exp.armed) {
+          errors.push(`expected drone armed=${exp.armed}, got ${t.armed}`);
+        }
+        if (exp.failsafe !== undefined && t.failsafe !== exp.failsafe) {
+          errors.push(`expected drone failsafe=${exp.failsafe}, got ${t.failsafe}`);
+        }
+        if (exp.minAltitude !== undefined && t.altitude < exp.minAltitude) {
+          errors.push(`expected drone altitude >= ${exp.minAltitude}, got ${t.altitude.toFixed(3)}`);
+        }
+        if (exp.maxAltitude !== undefined && t.altitude > exp.maxAltitude) {
+          errors.push(`expected drone altitude <= ${exp.maxAltitude}, got ${t.altitude.toFixed(3)}`);
+        }
+        break;
+      }
       case "latency": {
         const minSamples = exp.minSamples ?? 1;
         if (c.latency.length < minSamples) {

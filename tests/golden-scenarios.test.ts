@@ -15,6 +15,8 @@ describe("Golden scenario pack", () => {
     expect(ids).toContain("control-disabled-rejects-move");
     expect(ids).toContain("skill-step-timeout-needs-help");
     expect(ids).toContain("pick-object-skill-succeeds");
+    expect(ids).toContain("drone-takeoff-requires-arm-and-confirm");
+    expect(ids).toContain("drone-estop-hovers-then-lands");
   });
 
   it.each(GOLDEN_SCENARIOS.map((s) => [s.id, s] as const))(

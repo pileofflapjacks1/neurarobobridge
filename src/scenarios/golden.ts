@@ -2,7 +2,8 @@
  * Built-in golden scenarios — safety gates, policies, skills, e-stop, needs_help.
  */
 
-import type { GoldenScenario } from "./types.js";
+import type { GoldenScenario, ScenarioStepDef } from "./types.js";
+import type { NeuraRoboBridgeConfig } from "../types/config.js";
 import type { SkillDefinition } from "../skills/types.js";
 import type { RobotBackend } from "../robot/types.js";
 import type { RobotCommand, RobotState } from "../types/robot.js";
@@ -69,6 +70,162 @@ export function createHangingRobotBackend(): RobotBackend {
     },
   };
 }
+
+/** Fast simulated-drone config for CI scenarios. */
+const DRONE_CI: NeuraRoboBridgeConfig = {
+  bciBackend: "manual",
+  robotBackend: "simulated-drone",
+  logLevel: "silent",
+  safety: {
+    minCommandIntervalMs: 0,
+    watchdogTimeoutMs: 0,
+    maxIntentionAgeMs: 60_000,
+    maxTaskAgeMs: 60_000,
+  },
+  skills: { defaultStepDelayMs: 0 },
+  simulatedDrone: {
+    tickHz: 100,
+    maxSpeedMs: 4,
+    maxClimbMs: 4,
+    landingSpeedMs: 3,
+    maxAccelMs2: 40,
+    failsafeHoverMs: 50,
+  },
+};
+
+/** connect → enable → arm → take_off (confirmed) → flying at 2 m. */
+const DRONE_AIRBORNE: ScenarioStepDef[] = [
+  { name: "connect", action: "connect" },
+  { name: "enable", action: "enableControl" },
+  {
+    name: "arm",
+    inject: { kind: "custom", confidence: 0.95, payload: { command: "arm" } },
+    expect: [{ type: "drone", flightState: "landed", armed: true }],
+  },
+  {
+    name: "request take-off",
+    inject: { kind: "task", confidence: 0.95, payload: { task: "take_off", params: { altitude: 2 } } },
+    expect: [{ type: "safety", reason: "confirm_required" }],
+  },
+  {
+    name: "confirm take-off",
+    inject: { kind: "confirm", confidence: 0.95 },
+    settleMs: 2500,
+    expect: [
+      { type: "skill", status: "succeeded", name: "take_off" },
+      { type: "drone", flightState: "flying", minAltitude: 1.95 },
+    ],
+  },
+];
+
+export const DRONE_GOLDEN_SCENARIOS: GoldenScenario[] = [
+  {
+    id: "drone-takeoff-requires-arm-and-confirm",
+    title: "Drone take-off needs arming and confirmation",
+    description:
+      "Take-off before arming is rejected; after arming it waits for confirm, then climbs and hovers.",
+    config: DRONE_CI,
+    steps: [
+      { name: "connect", action: "connect" },
+      { name: "enable", action: "enableControl" },
+      {
+        name: "take-off while disarmed",
+        inject: {
+          kind: "task",
+          confidence: 0.95,
+          payload: { task: "take_off", requireConfirm: false },
+        },
+        expect: [
+          { type: "rejected", reasonIncludes: "Arm the drone" },
+          { type: "drone", flightState: "landed", armed: false },
+        ],
+      },
+      ...DRONE_AIRBORNE.slice(2),
+    ],
+  },
+  {
+    id: "drone-envelope-blocks-bad-goals",
+    title: "Drone envelope rejects ceiling, geofence and keep-out paths",
+    description:
+      "While hovering, goals above the ceiling, outside the geofence, or whose path crosses a keep-out zone are rejected and the drone holds position.",
+    config: {
+      ...DRONE_CI,
+      policies: {
+        keepOutZones: [{ id: "shed", min: { x: 1, y: -0.5, z: 0 }, max: { x: 1.5, y: 0.5, z: 3 } }],
+        drone: {
+          maxAltitude: 3,
+          geofence: { id: "yard", min: { x: -3, y: -3, z: 0 }, max: { x: 3, y: 3, z: 3 } },
+        },
+      },
+    },
+    steps: [
+      ...DRONE_AIRBORNE,
+      {
+        name: "above ceiling",
+        inject: { kind: "move", confidence: 0.95, payload: { target: { x: 0, y: 0, z: 3.5 } } },
+        expect: [{ type: "rejected", reasonIncludes: "ceiling" }],
+      },
+      {
+        name: "navigate outside geofence (asks to confirm)",
+        inject: { kind: "navigate", confidence: 0.95, payload: { goal: { x: 5, y: 0, z: 0 } } },
+        expect: [{ type: "safety", reason: "confirm_required" }],
+      },
+      {
+        name: "confirmed, still outside geofence",
+        inject: { kind: "confirm", confidence: 0.95 },
+        expect: [{ type: "rejected", reasonIncludes: "geofence" }],
+      },
+      {
+        name: "path through keep-out",
+        inject: { kind: "move", confidence: 0.95, payload: { target: { x: 2.5, y: 0, z: 2 } } },
+        expect: [
+          { type: "rejected", reasonIncludes: "keep-out" },
+          { type: "safety", reason: "policy_violation" },
+          { type: "drone", flightState: "flying", minAltitude: 1.95, maxAltitude: 2.05 },
+        ],
+      },
+    ],
+  },
+  {
+    id: "drone-estop-hovers-then-lands",
+    title: "Drone e-stop lands instead of cutting motors",
+    description:
+      "E-stop in flight latches, holds a hover, then lands under control and disarms.",
+    config: DRONE_CI,
+    steps: [
+      ...DRONE_AIRBORNE,
+      {
+        name: "e-stop",
+        action: "emergencyStop",
+        settleMs: 0,
+        expect: [
+          { type: "estop", active: true },
+          { type: "drone", failsafe: "estop", minAltitude: 1.9 },
+        ],
+      },
+      {
+        name: "landed",
+        settleMs: 1500,
+        expect: [{ type: "drone", flightState: "landed", armed: false, failsafe: null }],
+      },
+    ],
+  },
+  {
+    id: "drone-grasp-capability-mismatch",
+    title: "Drone rejects grasp",
+    description: "The drone has no gripper; grasp is a capability mismatch.",
+    config: DRONE_CI,
+    steps: [
+      { name: "connect", action: "connect" },
+      { name: "enable", action: "enableControl" },
+      {
+        name: "grasp",
+        inject: { kind: "grasp", confidence: 0.95 },
+        expect: [{ type: "safety", reason: "capability_mismatch" }],
+      },
+    ],
+  },
+];
 
 export const GOLDEN_SCENARIOS: GoldenScenario[] = [
   {
@@ -547,6 +704,8 @@ export const GOLDEN_SCENARIOS: GoldenScenario[] = [
     ],
   },
 ];
+
+GOLDEN_SCENARIOS.push(...DRONE_GOLDEN_SCENARIOS);
 
 export function getGoldenScenario(id: string): GoldenScenario | undefined {
   return GOLDEN_SCENARIOS.find((s) => s.id === id);

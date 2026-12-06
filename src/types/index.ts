@@ -18,5 +18,6 @@ export {
 export {
   armCapabilities,
   humanoidCapabilities,
+  droneCapabilities,
   nullCapabilities,
 } from "./capabilities.js";

@@ -8,6 +8,7 @@ export type {
 } from "./types.js";
 export {
   GOLDEN_SCENARIOS,
+  DRONE_GOLDEN_SCENARIOS,
   getGoldenScenario,
   listGoldenScenarioIds,
   hangingSkill,

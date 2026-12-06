@@ -21,6 +21,7 @@ export type BciBackendId =
 export type RobotBackendId =
   | "simulated-arm"
   | "simulated-humanoid"
+  | "simulated-drone"
   | "null"
   | "ros2-topics"
   | (string & {});
@@ -116,6 +117,65 @@ export interface SimulatedHumanoidConfig {
   textVizInterval?: number;
 }
 
+/** Simulated quadrotor (kinematic point-mass with yaw). */
+export interface SimulatedDroneConfig {
+  /** Simulation tick rate (Hz). 0 = manual stepping via advance(). Default 30. */
+  tickHz?: number;
+  /** Max horizontal speed (m/s) at speed scale 1. Default 2. */
+  maxSpeedMs?: number;
+  /** Max climb / descent rate (m/s) at speed scale 1. Default 1. */
+  maxClimbMs?: number;
+  /** Controlled landing descent rate (m/s). Default 0.5. */
+  landingSpeedMs?: number;
+  /** Max acceleration (m/s²). Default 3. */
+  maxAccelMs2?: number;
+  /** Max yaw rate (rad/s). Default 1.5. */
+  maxYawRate?: number;
+  /** Default take-off altitude (m). Default 1.5. */
+  takeoffAltitude?: number;
+  /** Home / launch pad position on the ground. Default origin. */
+  home?: { x: number; y: number };
+  /** Initial battery percent. Default 100. */
+  initialBattery?: number;
+  /** Battery drain (%/s) while armed on the ground. Default 0.05. */
+  drainArmedPerSec?: number;
+  /** Battery drain (%/s) while airborne. Default 0.4. */
+  drainFlyingPerSec?: number;
+  /** Below this percent the backend warns once (low battery). Default 25. */
+  lowBatteryPercent?: number;
+  /** At or below this percent the backend hovers then lands on its own. Default 12. */
+  criticalBatteryPercent?: number;
+  /** Hover time (ms) before a fail-safe descent starts. Default 600. */
+  failsafeHoverMs?: number;
+  textVizInterval?: number;
+}
+
+/**
+ * Drone-specific safety envelope. Enabled automatically when
+ * robotBackend is "simulated-drone"; set `policies.drone` to tune it, or
+ * `policies.drone: false` to turn the built-in drone policies off.
+ */
+export interface DroneSafetyConfig {
+  /** Lowest altitude (m) a flight goal may target while airborne. Default 0.5. */
+  minAltitude?: number;
+  /** Altitude ceiling (m). Default 4. */
+  maxAltitude?: number;
+  /**
+   * Allowed flight volume. Defaults to `policies.homeGeofence`, else a
+   * 10 m × 10 m box around the origin up to maxAltitude.
+   */
+  geofence?: Zone3;
+  /** Horizontal / 3D speed cap (m/s). Commands are scaled down to fit. Default 1.5. */
+  maxSpeedMs?: number;
+  /**
+   * Extra clearance (m) around human-proximity capsules for flight paths.
+   * Effective hard distance = radius + max(minClearance, this). Default 1.
+   */
+  humanClearance?: number;
+  /** Refuse arm / take-off and outbound flight at or below this percent. Default 25. */
+  lowBatteryPercent?: number;
+}
+
 /** Session recording options. */
 export interface RecordingConfig {
   /** Record intentions. Default true when recording enabled. */
@@ -176,6 +236,11 @@ export interface PolicyConfig {
   noFreeMoveDuringSkill?: boolean;
   /** Human / obstacle proximity capsules (hard block + soft speed clamp). */
   humanProximity?: ProximityCapsule[];
+  /**
+   * Drone safety envelope (altitude, geofence, 3D airspace, speed, battery).
+   * On by default for "simulated-drone"; `false` disables it.
+   */
+  drone?: DroneSafetyConfig | false;
 }
 
 /**
@@ -202,6 +267,8 @@ export interface NeuraRoboBridgeConfig {
   simulatedArm?: SimulatedArmConfig;
   /** Simulated humanoid options. */
   simulatedHumanoid?: SimulatedHumanoidConfig;
+  /** Simulated drone options. */
+  simulatedDrone?: SimulatedDroneConfig;
   /** ROS 2 topic bridge options. */
   ros2?: Ros2BackendConfig;
   /** Enable session recording. Default false. */

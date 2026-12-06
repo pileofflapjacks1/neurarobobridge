@@ -11,3 +11,5 @@ coverage/
 .env.*
 .vercel
 .env*
+playwright-report/
+test-results/

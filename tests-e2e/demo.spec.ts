@@ -1,0 +1,107 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * Smoke test for the live demo. It fails if the page does not boot (for
+ * example a ReferenceError at module load), if a console error or uncaught
+ * exception appears, or if the canvas draws nothing.
+ */
+
+/** Console errors the scripted flow triggers on purpose. Anything else fails the test. */
+const EXPECTED_CONSOLE_ERRORS = [/^\[NeuraRoboBridge\]:safety EMERGENCY STOP: UI e-stop$/];
+
+/** Count non-background pixels on #viz; a blank or cleared canvas returns ~0. */
+async function canvasInk(page: Page): Promise<{ w: number; h: number; ink: number; colors: number }> {
+  return page.locator("#viz").evaluate((el) => {
+    const c = el as HTMLCanvasElement;
+    const ctx = c.getContext("2d");
+    if (!ctx || c.width === 0 || c.height === 0) return { w: c.width, h: c.height, ink: 0, colors: 0 };
+    const { data } = ctx.getImageData(0, 0, c.width, c.height);
+    const bg = [data[0], data[1], data[2], data[3]];
+    const seen = new Set<number>();
+    let ink = 0;
+    // Sample every 7th pixel: plenty to tell blank from drawn, cheap enough.
+    for (let i = 0; i < data.length; i += 4 * 7) {
+      const r = data[i]!, g = data[i + 1]!, b = data[i + 2]!, a = data[i + 3]!;
+      if (a > 0 && (Math.abs(r - bg[0]!) + Math.abs(g - bg[1]!) + Math.abs(b - bg[2]!) > 24 || a !== bg[3])) ink++;
+      if (seen.size < 64) seen.add((r << 16) | (g << 8) | b);
+    }
+    return { w: c.width, h: c.height, ink, colors: seen.size };
+  });
+}
+
+async function expectCanvasDrawn(page: Page): Promise<void> {
+  await expect
+    .poll(async () => {
+      const s = await canvasInk(page);
+      return s.ink > 200 && s.colors > 8;
+    }, { message: "#viz canvas should have drawn content" })
+    .toBe(true);
+}
+
+test("demo boots, runs arm + humanoid skills, rejects proximity, e-stops", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    const text = m.text();
+    // The safety engine logs the e-stop we press on purpose at error level.
+    if (EXPECTED_CONSOLE_ERRORS.some((re) => re.test(text))) return;
+    errors.push(`console.error: ${text}`);
+  });
+  // Keep the run hermetic: answer the Google Fonts requests locally so CI never
+  // depends on the network (a failed font fetch would also log a console error).
+  await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) =>
+    route.fulfill({ status: 200, contentType: "text/css", body: "" })
+  );
+
+  const log = page.locator("#log");
+  const skillStatus = page.locator("#skillStatus");
+
+  await page.goto("/");
+  await expect(log).toContainText("Ready — Connect, then Enable control");
+  await expectCanvasDrawn(page);
+
+  // ── Arm: connect, enable, pick object ──────────────────────
+  await page.locator("#btnConnect").click();
+  await expect(log).toContainText("Connected — call Enable control");
+  await page.locator("#btnEnable").click();
+  await expect(page.locator("[data-skill=pick_object]")).toBeEnabled();
+
+  await page.locator("[data-skill=pick_object]").click();
+  await expect(skillStatus).toContainText(/pick_object · succeeded/, { timeout: 20_000 });
+
+  // ── Proximity rejection ────────────────────────────────────
+  await page.locator("#btnNearHuman").click();
+  await expect(log).toContainText("Intentional goal into caregiver proximity capsule");
+  await expect(log.locator(".line.tag-warn, .line.tag-err").filter({ hasText: /proximity capsule "/ })).not.toHaveCount(0);
+
+  // ── Humanoid: reconnect, go to, confirm ────────────────────
+  await page.locator("#btnHumanoid").click();
+  await expect(log).toContainText("robot backend → simulated-humanoid");
+  await page.locator("#btnConnect").click();
+  await expect(page.locator("#btnEnable")).toBeEnabled();
+  await page.locator("#btnEnable").click();
+  const goTo = page.locator("[data-skill=go_to]");
+  await expect(goTo).toBeVisible();
+  await expect(goTo).toBeEnabled();
+  await goTo.click();
+
+  const confirm = page.locator("#btnConfirm");
+  await expect(page.locator("#confirmBanner")).toHaveClass(/visible/);
+  await confirm.click();
+  await expect(skillStatus).toContainText(/go_to · succeeded/, { timeout: 20_000 });
+  await expectCanvasDrawn(page);
+
+  // ── Top-down view ──────────────────────────────────────────
+  await page.locator("#btnVizSchema").click();
+  await expect(page.locator("#btnVizSchema")).toHaveClass(/active/);
+  await expectCanvasDrawn(page);
+
+  // ── E-STOP ─────────────────────────────────────────────────
+  await page.locator("#btnEstop").click();
+  await expect(page.locator("#btnClear")).toBeEnabled();
+  await expect(page.locator("#btnEnable")).toBeDisabled();
+  await expectCanvasDrawn(page);
+
+  expect(errors, errors.join("\n")).toEqual([]);
+});

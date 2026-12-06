@@ -287,9 +287,12 @@ Skills time out per step (default 8s) and overall (default 60s). On the simulato
 ```bash
 npm test                 # includes golden scenario pack
 npm run test:scenarios   # CI scenarios only
+npm run test:e2e         # demo smoke test in headless Chromium (Playwright)
 ```
 
-CI: GitHub Actions on `main` / PRs (typecheck · tests · library + demo build).
+`test:e2e` builds the demo, serves it with `vite preview` on port 4174, and clicks through connect, arm pick, the proximity rejection, humanoid go-to with confirm, the top-down view, and e-stop. It fails on any console error or a blank canvas. First run locally: `npx playwright install chromium`.
+
+CI: GitHub Actions on `main` / PRs (typecheck · tests · library + demo build · demo smoke test).
 
 ### Black-box session export
 

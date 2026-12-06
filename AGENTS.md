@@ -46,6 +46,7 @@ npm install
 npm run build
 npm test
 npm run test:scenarios
+npm run test:e2e        # Playwright demo smoke (npx playwright install chromium once)
 npm run typecheck
 npm run demo            # local demo UI
 npm run build:demo

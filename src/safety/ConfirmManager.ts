@@ -55,6 +55,14 @@ export class ConfirmManager {
       return this.config.confirmNavigate ?? DEFAULT_SAFETY.confirmNavigate;
     }
 
+    // A custom command named like a confirm-listed task (e.g. "take_off")
+    // must not bypass the confirm gate.
+    if (intention.kind === "custom") {
+      const command = (intention.payload as { command?: unknown } | undefined)?.command;
+      const list = this.config.confirmTasks ?? DEFAULT_CONFIRM_TASKS;
+      if (typeof command === "string" && list.includes(command)) return true;
+    }
+
     if (intention.kind === "task") {
       const payload = intention.payload as TaskPayload | undefined;
       if (payload?.requireConfirm === false) return false;

@@ -22,7 +22,7 @@ export interface RobotCapabilities {
   /** Human-readable model name. */
   model: string;
   /** Robot class for policy defaults. */
-  class: "arm" | "mobile_base" | "humanoid" | "multi" | "null" | "unknown";
+  class: "arm" | "mobile_base" | "humanoid" | "aerial" | "multi" | "null" | "unknown";
   /** Present effectors. */
   effectors: EffectorInfo[];
   /** Command kinds this backend accepts. */
@@ -111,6 +111,38 @@ export function humanoidCapabilities(
     dof: opts?.dof ?? 20,
     maxSpeed: opts?.maxSpeed ?? 0.8,
     maxBaseSpeedMs: opts?.maxBaseSpeedMs ?? 0.8,
+    workspaceLimits: opts?.workspaceLimits,
+    meta: opts?.meta,
+  };
+}
+
+/** Simulated quadrotor: flies, no gripper. */
+export function droneCapabilities(
+  backendId: string,
+  opts?: Partial<RobotCapabilities>
+): RobotCapabilities {
+  return {
+    backendId,
+    model: opts?.model ?? "Simulated Quadrotor (kinematic)",
+    class: "aerial",
+    effectors: [{ id: "airframe", type: "base" }],
+    supportedCommands: [
+      "move_to",
+      "move_delta",
+      "navigate",
+      "stop",
+      "home",
+      "estop",
+      "custom",
+      "execute_task",
+      "cancel_task",
+      "modulate",
+    ],
+    locomotion: true,
+    manipulation: false,
+    dof: 4,
+    maxSpeed: opts?.maxSpeed ?? 1,
+    maxBaseSpeedMs: opts?.maxBaseSpeedMs ?? 2,
     workspaceLimits: opts?.workspaceLimits,
     meta: opts?.meta,
   };

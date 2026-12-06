@@ -55,7 +55,8 @@ NeuralIntention ──onIntention──▶ NeuraRoboBridge
 | `src/core/defaults.ts` | Default safety, workspace, arm, simulator configs |
 | `src/safety/SafetyEngine.ts` | Gates, e-stop, rate limits, workspace clamp |
 | `src/bci/` | BCI backends: simulator, manual, playback, LSL, decoded-intent-stream, scenarios |
-| `src/robot/` | Robot backends: arm, humanoid, null, ros2-topics |
+| `src/robot/` | Robot backends: arm, humanoid, drone, null, ros2-topics |
+| `src/policy/` | Policy plugins, incl. the drone envelope (`dronePolicies.ts`) |
 | `src/skills/` | Skill runtime, composition, world context, builtins |
 | `src/recording/` | Session capture + black-box export/diff |
 
@@ -186,6 +187,10 @@ Register with `registerRobotBackend(id, factory)`.
 - Instant e-stop clears targets and freezes mode  
 
 Good enough for application development and safety testing; not a substitute for a physics engine or vendor SDK.
+
+## Simulated drone model
+
+`SimulatedDroneBackend` (`simulated-drone`) is a kinematic quadrotor: a point mass with yaw, acceleration-limited velocity tracking, flight states (`landed` → `taking_off` → `flying` → `landing`), arming and a draining battery. It publishes `DroneTelemetry` as `RobotState.meta.drone`; the drone policies read it. E-stop, a watchdog fail-safe stop (`command.failsafe: "watchdog"`) and critical battery hover, then land under control and disarm: the motors are never cut in the air. Details: [`drone.md`](./drone.md).
 
 ## Session recording
 

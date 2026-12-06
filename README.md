@@ -2,7 +2,7 @@
 
 **Production-quality BCI-to-Robot connector / middleware for TypeScript.**
 
-NeuraRoboBridge translates high-level **neural intentions** into **safe robot control commands** — for simulated robotic arms, simplified humanoids, and future real platforms.
+NeuraRoboBridge translates high-level **neural intentions** into **safe robot control commands** — for simulated robotic arms, simplified humanoids, a simulated drone, and future real platforms.
 
 Applications and robot stacks should **never** talk directly to raw BCI hardware. NeuraRoboBridge is the safety-conscious translation layer in the middle.
 
@@ -12,7 +12,7 @@ Applications and robot stacks should **never** talk directly to raw BCI hardware
 
 ![Architecture](./docs/assets/demo/architecture.svg)
 
-> **Simulator-first.** Primary backends today: **BCI Simulator** + **Simulated Robot** (arm / humanoid), plus **LSL** / **decoded-intent-stream** (motor-cortex-shaped) and **ros2-topics** envelopes.  
+> **Simulator-first.** Primary backends today: **BCI Simulator** + **Simulated Robot** (arm / humanoid / drone), plus **LSL** / **decoded-intent-stream** (motor-cortex-shaped) and **ros2-topics** envelopes.  
 > There is **no real Neuralink access** and **no real commercial humanoid (e.g. Optimus) API**. Those surfaces are plugin-ready for later — we do not invent vendor protocols.  
 > Industry mapping: [`docs/bci-industry-watch.md`](./docs/bci-industry-watch.md) (Telepathy / CONVOY / motor-cortex API vision → our schemas).
 
@@ -34,7 +34,7 @@ Applications and robot stacks should **never** talk directly to raw BCI hardware
 | **Intent → OS** | OS pointer adapter (parallel path) |
 
 ```
-Neurabridge (optional)  ──adapter──▶  NeuraRoboBridge  ──▶  simulated arm / humanoid
+Neurabridge (optional)  ──adapter──▶  NeuraRoboBridge  ──▶  simulated arm / humanoid / drone
         UI / app intents              safety · skills · policies
 ```
 
@@ -208,6 +208,8 @@ npm run demo           # local Vite demo (http://localhost:5174)
 npm run build:demo     # static build → demo/dist (Vercel output)
 ```
 
+The demo has three simulated robots: an arm, a humanoid and a **drone** (arm, confirmed take-off, waypoints, return home; the envelope rejects goals above the ceiling, outside the cage or through a 3D keep-out volume, and e-stop hovers then lands). See [`docs/drone.md`](./docs/drone.md).
+
 The demo's **Intent telemetry** panel charts recent simulated intentions (confidence, accepted / rejected, gate and end-to-end latency against the `latencySlo` budget), shows the running skill or composed skill chain as a step strip, and lists the ROS 2 envelopes a dry-run `Ros2TopicBackend` would publish. It reads bridge events only; no implant or decoder is connected.
 
 ---
@@ -219,12 +221,13 @@ The demo's **Intent telemetry** panel charts recent simulated intentions (confid
 │   BCI Input Side    │     │  Safety & Translation    │     │  Robot Output Side  │
 │  Simulator / Manual │────▶│  modes · watchdog · TTL  │────▶│  Simulated arm      │
 │  Playback / LSL     │     │  policies · skill graphs │     │  Simulated humanoid │
+│                     │     │                          │     │  Simulated drone    │
 │  Decoded intent     │     │  world · confirm · e-stop│     │  ROS 2 topic bridge │
 │  Neurabridge adapt. │     │                          │     │  Null / plugins     │
 └─────────────────────┘     └──────────────────────────┘     └─────────────────────┘
 ```
 
-Docs: [`docs/architecture.md`](./docs/architecture.md) · [`docs/adding-backends.md`](./docs/adding-backends.md) · [`docs/skills-policies-neurabridge.md`](./docs/skills-policies-neurabridge.md) · [`docs/bci-industry-watch.md`](./docs/bci-industry-watch.md)
+Docs: [`docs/architecture.md`](./docs/architecture.md) · [`docs/drone.md`](./docs/drone.md) · [`docs/adding-backends.md`](./docs/adding-backends.md) · [`docs/skills-policies-neurabridge.md`](./docs/skills-policies-neurabridge.md) · [`docs/bci-industry-watch.md`](./docs/bci-industry-watch.md)
 
 ---
 
@@ -237,7 +240,7 @@ Docs: [`docs/architecture.md`](./docs/architecture.md) · [`docs/adding-backends
 5. **Confidence / quality thresholds**  
 6. **Confirm-to-execute** for high-risk tasks / navigate  
 7. **Robot capabilities** handshake  
-8. **Policy plugins** — keep-out, geofence, speed zones, no loco while grasping  
+8. **Policy plugins** — keep-out, geofence, speed zones, no loco while grasping; drone envelope (altitude floor / ceiling, 3D geofence, path-checked keep-out and people clearance, speed cap, battery)  
 9. **Skill runtime** — multi-step shared autonomy with modulate / cancel  
 10. **Rate limiting**, workspace / joint limits, max speed  
 
@@ -270,7 +273,7 @@ import { listenForIntentions } from "neurarobobridge/node";
 const socket = await listenForIntentions(bridge); // ws://127.0.0.1:8772/intentions
 ```
 
-Built-in skills: `pick_object`, `place_object`, `hand_over`, `follow_me`, `go_to`, `open_door`, `wait`, `wave`, `push_button`, `pour`, `pick_and_place` (composed).
+Built-in skills: `pick_object`, `place_object`, `hand_over`, `follow_me`, `go_to`, `open_door`, `wait`, `wave`, `push_button`, `pour`, `pick_and_place` (composed); drone: `take_off`, `land`, `hover`, `return_home`.
 
 ```ts
 bridge.setWorldContext({
@@ -292,7 +295,7 @@ npm run test:scenarios   # CI scenarios only
 npm run test:e2e         # demo smoke test in headless Chromium (Playwright)
 ```
 
-`test:e2e` builds the demo, serves it with `vite preview` on port 4174, and clicks through connect, arm pick, the telemetry panel (mixed-confidence burst, ROS 2 envelopes, composed skill chain), the proximity rejection, humanoid go-to with confirm, the top-down view, and e-stop. It fails on any console error or a blank canvas. First run locally: `npx playwright install chromium`.
+`test:e2e` builds the demo, serves it with `vite preview` on port 4174, and clicks through connect, arm pick, the telemetry panel (mixed-confidence burst, ROS 2 envelopes, composed skill chain), the proximity rejection, humanoid go-to with confirm, the top-down view, and e-stop. A second test switches to the drone: arm, confirmed take-off, keep-out / operator / grasp rejections, a confirmed waypoint, and an e-stop that lands it. It fails on any console error or a blank canvas. First run locally: `npx playwright install chromium`.
 
 CI: GitHub Actions on `main` / PRs (typecheck · tests · library + demo build · demo smoke test).
 
@@ -345,7 +348,7 @@ npm run build
 import { NeuraRoboBridge } from "neurarobobridge";
 ```
 
-Version **0.4.5** · package name `neurarobobridge`.
+Version **0.5.1** · package name `neurarobobridge`.
 
 ```bash
 npm run example:stream   # decoded intent → skills → ROS 2 envelopes

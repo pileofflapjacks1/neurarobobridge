@@ -159,6 +159,7 @@ When high-bandwidth implants (Neuralink-class and competitors) ship developer AP
 |----|------|
 | `simulated-arm` | Approximate 6-DOF arm |
 | `simulated-humanoid` | Base + arm-ish humanoid |
+| `simulated-drone` | Kinematic quadrotor (flight states, battery, hover-then-land fail-safes). See [`drone.md`](./drone.md) |
 | `null` | Swallow commands (tests) |
 | `ros2-topics` | Publish ROS 2–shaped envelopes (no rclnodejs dep) |
 

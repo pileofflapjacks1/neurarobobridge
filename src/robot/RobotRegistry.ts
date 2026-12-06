@@ -3,6 +3,7 @@ import type { NeuraRoboBridgeConfig } from "../types/config.js";
 import type { Logger } from "../core/Logger.js";
 import { SimulatedArmBackend } from "./SimulatedArmBackend.js";
 import { SimulatedHumanoidBackend } from "./SimulatedHumanoidBackend.js";
+import { SimulatedDroneBackend } from "./SimulatedDroneBackend.js";
 import { NullRobotBackend } from "./NullRobotBackend.js";
 import { Ros2TopicBackend } from "./Ros2TopicBackend.js";
 
@@ -58,6 +59,10 @@ export function registerBuiltinRobotBackends(): void {
 
   registerRobotBackend("simulated-humanoid", (config, log) => {
     return new SimulatedHumanoidBackend(config.simulatedHumanoid ?? {}, log);
+  });
+
+  registerRobotBackend("simulated-drone", (config, log) => {
+    return new SimulatedDroneBackend(config.simulatedDrone ?? {}, log);
   });
 
   registerRobotBackend("null", (_config, log) => {

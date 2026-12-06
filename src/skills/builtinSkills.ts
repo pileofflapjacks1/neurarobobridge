@@ -12,6 +12,7 @@
 import type { SkillDefinition, SkillContext, SkillStep } from "./types.js";
 import type { Vec3 } from "../types/intention.js";
 import { findWorldObject } from "./world.js";
+import { DRONE_SKILLS } from "./droneSkills.js";
 
 type Frame = "world" | "base";
 
@@ -425,4 +426,5 @@ export const BUILTIN_SKILLS: SkillDefinition[] = [
   waveSkill,
   pushButtonSkill,
   pourSkill,
+  ...DRONE_SKILLS,
 ];

@@ -18,6 +18,7 @@ export {
   DEFAULT_BCI_SIMULATOR,
   DEFAULT_SIMULATED_ARM,
   DEFAULT_CONFIRM_TASKS,
+  DEFAULT_DRONE_WORKSPACE,
 } from "./core/index.js";
 
 export {
@@ -66,6 +67,12 @@ export {
   listRobotBackends,
   SimulatedArmBackend,
   SimulatedHumanoidBackend,
+  SimulatedDroneBackend,
+  DEFAULT_SIMULATED_DRONE,
+  droneTelemetryOf,
+  droneIntentOf,
+  isAirborne,
+  DRONE_CUSTOM_COMMANDS,
   NullRobotBackend,
   Ros2TopicBackend,
   MemoryRos2Client,
@@ -83,6 +90,11 @@ export type {
   RobotBackend,
   RobotBackendStatus,
   RobotBackendFactory,
+  DroneTelemetry,
+  DroneFlightState,
+  DroneFailsafeReason,
+  DroneIntent,
+  DroneCustomCommand,
   Ros2Message,
   Ros2Client,
   Ros2TopicMap,
@@ -121,6 +133,11 @@ export {
   waveSkill,
   pushButtonSkill,
   pourSkill,
+  DRONE_SKILLS,
+  takeOffSkill,
+  landSkill,
+  hoverSkill,
+  returnHomeSkill,
   composeSkills,
   checkPreconditions,
   pickAndPlaceSkill,
@@ -155,6 +172,16 @@ export {
   createMaxSpeedByZonePolicy,
   createNoFreeMoveDuringSkillPolicy,
   createHumanProximityPolicy,
+  createDronePolicies,
+  createDroneFlightStatePolicy,
+  createDroneAltitudePolicy,
+  createDroneGeofencePolicy,
+  createDroneAirspacePolicy,
+  createDroneSpeedCapPolicy,
+  defaultDroneGeofence,
+  segmentIntersectsBox,
+  segmentPointDistance,
+  DEFAULT_DRONE_SAFETY,
 } from "./policy/index.js";
 export type {
   PolicyContext,
@@ -167,6 +194,7 @@ export type {
 // Golden scenarios (CI)
 export {
   GOLDEN_SCENARIOS,
+  DRONE_GOLDEN_SCENARIOS,
   getGoldenScenario,
   listGoldenScenarioIds,
   hangingSkill,
@@ -206,6 +234,7 @@ export {
   priorityRank,
   armCapabilities,
   humanoidCapabilities,
+  droneCapabilities,
   nullCapabilities,
 } from "./types/index.js";
 
@@ -243,6 +272,8 @@ export type {
   ScenarioStep,
   SimulatedArmConfig,
   SimulatedHumanoidConfig,
+  SimulatedDroneConfig,
+  DroneSafetyConfig,
   RecordingConfig,
   LogLevel,
   NeuraRoboBridgeConfig,

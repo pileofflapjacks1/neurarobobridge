@@ -15,6 +15,7 @@ import {
   type RobotCommand,
   type SkillDefinition,
   type ProximityCapsule,
+  type Zone3,
 } from "neurarobobridge";
 import { RobotViz, type VizContext, type VizMode } from "./viz";
 import "./styles.css";
@@ -290,6 +291,15 @@ function humanProximityFor(backend: "simulated-arm" | "simulated-humanoid"): Pro
   ];
 }
 
+/** Keep-out zones: the policy blocks goals inside them and the viz draws the same boxes. */
+const KEEP_OUT_ZONES: Zone3[] = [
+  {
+    id: "no-go-corner",
+    min: { x: 0.55, y: 0.55, z: 0 },
+    max: { x: 1.2, y: 1.2, z: 1.5 },
+  },
+];
+
 let robotBackend: "simulated-arm" | "simulated-humanoid" = "simulated-arm";
 let bridge = createBridge();
 let lastState: RobotState | null = null;
@@ -342,13 +352,7 @@ function createBridge(): NeuraRoboBridge {
       needsHelpOnFailure: true,
     },
     policies: {
-      keepOutZones: [
-        {
-          id: "no-go-corner",
-          min: { x: 0.55, y: 0.55, z: 0 },
-          max: { x: 1.2, y: 1.2, z: 1.5 },
-        },
-      ],
+      keepOutZones: KEEP_OUT_ZONES,
       humanProximity: humanProximityFor(robotBackend),
       noFreeMoveDuringSkill: true,
       noLocomotionWhileGrasping: robotBackend === "simulated-humanoid",
@@ -640,6 +644,7 @@ function paint(): void {
     pending: pending ? { task: pending.task ?? pending.kind } : null,
     goal: vizGoal,
     proximity: humanProximityFor(robotBackend),
+    keepOut: KEEP_OUT_ZONES,
   };
   viz.draw(state, vc, vizMode);
 }
@@ -884,10 +889,17 @@ btnLowConf.onclick = () => {
 };
 
 btnKeepOut.onclick = () => {
+  const zone = KEEP_OUT_ZONES[0]!;
   bridge.injectIntention({
     kind: "move",
     confidence: 0.95,
-    payload: { target: { x: 0.7, y: 0.7, z: 0.4 } },
+    payload: {
+      target: {
+        x: (zone.min.x + zone.max.x) / 2,
+        y: (zone.min.y + zone.max.y) / 2,
+        z: 0.4,
+      },
+    },
   });
 };
 

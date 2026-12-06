@@ -12,7 +12,7 @@
  * Generic shapes, not modelled on any commercial robot.
  */
 
-import type { ProximityCapsule, RobotState } from "neurarobobridge";
+import type { ProximityCapsule, RobotState, Zone3 } from "neurarobobridge";
 
 export type VizMode = "scene" | "schema";
 export type Backend = "simulated-arm" | "simulated-humanoid";
@@ -30,6 +30,8 @@ export interface VizContext {
   goal: { x: number; y: number } | null;
   /** Human proximity capsules from the safety config (world, meters). */
   proximity: ProximityCapsule[];
+  /** Keep-out zones from the safety config (world, meters; drawn as floor footprints). */
+  keepOut: Zone3[];
 }
 
 /** Resolved shells of a proximity capsule, with the policy's defaults. */
@@ -660,7 +662,6 @@ const ARM_TABLES = [
   { c: v3(0.36, 0.08, 0), half: 0.11, top: 0.14, label: "pick" },
   { c: v3(-0.25, 0.12, 0), half: 0.1, top: 0.14, label: "place" },
 ];
-const KEEP_OUT = { min: { x: 0.55, y: 0.55 }, max: { x: 1.2, y: 1.2 } };
 const CUBE_HALF = 0.032;
 
 export class RobotViz {
@@ -1090,14 +1091,18 @@ export class RobotViz {
     }
   }
 
-  private drawKeepOut(cam: Camera): void {
+  private drawKeepOut(cam: Camera, vc: VizContext): void {
+    for (const zone of vc.keepOut) this.drawKeepOutZone(cam, zone);
+  }
+
+  private drawKeepOutZone(cam: Camera, zone: Zone3): void {
     const { ctx } = this;
     const z = 0.002;
     const c = [
-      v3(KEEP_OUT.min.x, KEEP_OUT.min.y, z),
-      v3(KEEP_OUT.max.x, KEEP_OUT.min.y, z),
-      v3(KEEP_OUT.max.x, KEEP_OUT.max.y, z),
-      v3(KEEP_OUT.min.x, KEEP_OUT.max.y, z),
+      v3(zone.min.x, zone.min.y, z),
+      v3(zone.max.x, zone.min.y, z),
+      v3(zone.max.x, zone.max.y, z),
+      v3(zone.min.x, zone.max.y, z),
     ];
     const pts = c.map((p) => project(cam, p));
     if (pts.some((p) => p.d < 0.3)) return;
@@ -1112,8 +1117,8 @@ export class RobotViz {
     ctx.strokeStyle = "rgba(255, 93, 108, 0.13)";
     ctx.lineWidth = 1;
     for (let i = -10; i <= 20; i++) {
-      const a = project(cam, v3(KEEP_OUT.min.x + i * 0.09, KEEP_OUT.min.y, z));
-      const b = project(cam, v3(KEEP_OUT.min.x + i * 0.09 - 0.65, KEEP_OUT.max.y, z));
+      const a = project(cam, v3(zone.min.x + i * 0.09, zone.min.y, z));
+      const b = project(cam, v3(zone.min.x + i * 0.09 - 0.65, zone.max.y, z));
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
@@ -1152,7 +1157,7 @@ export class RobotViz {
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
     }
-    const lp = project(cam, v3((KEEP_OUT.min.x + KEEP_OUT.max.x) / 2, (KEEP_OUT.min.y + KEEP_OUT.max.y) / 2, 0));
+    const lp = project(cam, v3((zone.min.x + zone.max.x) / 2, (zone.min.y + zone.max.y) / 2, 0));
     ctx.font = `600 10px ${FONT_MONO}`;
     ctx.fillStyle = "rgba(255, 138, 149, 0.85)";
     ctx.textAlign = "center";
@@ -1290,7 +1295,7 @@ export class RobotViz {
     const { ctx, W, H } = this;
     const cam = makeCamera(v3(0.2, 0.14, 0.24), 64, 26, 2.3, H * 1.7, W * 0.5, H * 0.5);
     this.drawBackdrop(cam, v3(0.2, 0.1, 0), 1.7);
-    this.drawKeepOut(cam);
+    this.drawKeepOut(cam, vc);
     const pal = this.palette(vc);
 
     // Reach envelope
@@ -1500,7 +1505,7 @@ export class RobotViz {
     const focus = v3(this.camX, this.base.y * 0.6 + 0.15, 0.8);
     const cam = makeCamera(focus, 108, 12, 6.4, H * 2.25, W * 0.5, H * 0.52);
     this.drawBackdrop(cam, v3(focus.x, focus.y, 0), 3.2);
-    this.drawKeepOut(cam);
+    this.drawKeepOut(cam, vc);
     const pal = this.palette(vc);
 
     if (vc.goal) this.drawGoal(cam, vc.goal, !!vc.pending);
@@ -1720,30 +1725,32 @@ export class RobotViz {
     ctx.fillText("+y", X(0) - 8, Y(0.27));
 
     // Keep-out
-    const kx = X(KEEP_OUT.min.x);
-    const ky = Y(KEEP_OUT.max.y);
-    const kw = (KEEP_OUT.max.x - KEEP_OUT.min.x) * scale;
-    const kh = (KEEP_OUT.max.y - KEEP_OUT.min.y) * scale;
-    ctx.save();
-    ctx.fillStyle = "rgba(255,93,108,0.07)";
-    ctx.fillRect(kx, ky, kw, kh);
-    ctx.beginPath();
-    ctx.rect(kx, ky, kw, kh);
-    ctx.clip();
-    ctx.strokeStyle = "rgba(255,93,108,0.16)";
-    for (let i = -kh; i < kw; i += 10) {
+    for (const zone of vc.keepOut) {
+      const kx = X(zone.min.x);
+      const ky = Y(zone.max.y);
+      const kw = (zone.max.x - zone.min.x) * scale;
+      const kh = (zone.max.y - zone.min.y) * scale;
+      ctx.save();
+      ctx.fillStyle = "rgba(255,93,108,0.07)";
+      ctx.fillRect(kx, ky, kw, kh);
       ctx.beginPath();
-      ctx.moveTo(kx + i, ky + kh);
-      ctx.lineTo(kx + i + kh, ky);
-      ctx.stroke();
+      ctx.rect(kx, ky, kw, kh);
+      ctx.clip();
+      ctx.strokeStyle = "rgba(255,93,108,0.16)";
+      for (let i = -kh; i < kw; i += 10) {
+        ctx.beginPath();
+        ctx.moveTo(kx + i, ky + kh);
+        ctx.lineTo(kx + i + kh, ky);
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.strokeStyle = "rgba(255,93,108,0.6)";
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(kx, ky, kw, kh);
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(255,138,149,0.85)";
+      ctx.fillText("KEEP-OUT", kx + 6, ky + 14);
     }
-    ctx.restore();
-    ctx.strokeStyle = "rgba(255,93,108,0.6)";
-    ctx.setLineDash([6, 4]);
-    ctx.strokeRect(kx, ky, kw, kh);
-    ctx.setLineDash([]);
-    ctx.fillStyle = "rgba(255,138,149,0.85)";
-    ctx.fillText("KEEP-OUT", kx + 6, ky + 14);
 
     const pal = this.palette(vc);
     const ee = this.eeWorld();

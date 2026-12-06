@@ -77,6 +77,26 @@ describe("skill composition + world context", () => {
     expect(steps.some((s) => s.id.startsWith("b."))).toBe(true);
   });
 
+  it("pick_and_place picks then places from an empty gripper", () => {
+    const ctx = baseCtx({
+      task: "pick_and_place",
+      target: "cup",
+      robotState: {
+        mode: "ready",
+        timestamp: Date.now(),
+        grippers: [{ name: "g0", open: 1, holding: false }],
+      },
+    });
+    const ids = getSkill("pick_and_place")!.build(ctx).map((s) => s.id);
+    expect(ids.some((id) => id.startsWith("pick."))).toBe(true);
+    expect(ids.some((id) => id.startsWith("place."))).toBe(true);
+    // every pick step comes before the first place step
+    const firstPlace = ids.findIndex((id) => id.startsWith("place."));
+    expect(ids.slice(firstPlace).some((id) => id.startsWith("pick."))).toBe(
+      false
+    );
+  });
+
   it("checkPreconditions enforces affordances", () => {
     const ok = checkPreconditions(baseCtx(), [
       { type: "affordance", target: "cup", affordance: "grasp" },

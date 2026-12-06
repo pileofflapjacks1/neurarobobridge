@@ -348,7 +348,7 @@ npm run build
 import { NeuraRoboBridge } from "neurarobobridge";
 ```
 
-Version **0.4.4** · package name `neurarobobridge`.
+Version **0.5.1** · package name `neurarobobridge`.
 
 ```bash
 npm run example:stream   # decoded intent → skills → ROS 2 envelopes

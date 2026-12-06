@@ -670,7 +670,9 @@ export class RobotViz {
   private W = 900;
   private H = 470;
   private last = performance.now();
+  /** Decorative animation clock (pulses, dashes, idle sway); frozen under reduced motion. */
   private t = 0;
+  private reducedMotion = false;
 
   // Smoothed display state
   private joints: [number, number, number] | null = null;
@@ -697,6 +699,11 @@ export class RobotViz {
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d")!;
     this.resize();
+    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (mq) {
+      this.reducedMotion = mq.matches;
+      mq.addEventListener("change", (e) => (this.reducedMotion = e.matches));
+    }
   }
 
   resize(): void {
@@ -746,7 +753,8 @@ export class RobotViz {
     const now = performance.now();
     const dt = clamp((now - this.last) / 1000, 0, 0.1);
     this.last = now;
-    this.t += dt;
+    // Robot motion still follows the sim; only decoration stops.
+    if (!this.reducedMotion) this.t += dt;
     if (vc.backend !== this.backend) this.reset(vc.backend);
     this.integrate(state, vc, dt);
 

@@ -649,9 +649,17 @@ function paint(): void {
   viz.draw(state, vc, vizMode);
 }
 
+/** False while the canvas is scrolled out of view; the loop then sleeps. */
+let vizOnScreen = true;
+
 function startPaintLoop(): void {
   cancelAnimationFrame(rafId);
   const tick = () => {
+    // Nothing to see: stop until the canvas scrolls back in or the tab returns.
+    if (!vizOnScreen || document.hidden) {
+      rafId = 0;
+      return;
+    }
     paint();
     rafId = requestAnimationFrame(tick);
   };
@@ -668,6 +676,15 @@ btnVizScene.onclick = () => setVizMode("scene");
 btnVizSchema.onclick = () => setVizMode("schema");
 
 startPaintLoop();
+
+new IntersectionObserver((entries) => {
+  const wasOnScreen = vizOnScreen;
+  vizOnScreen = entries.some((e) => e.isIntersecting);
+  if (vizOnScreen && !wasOnScreen) startPaintLoop();
+}).observe(canvas);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) startPaintLoop();
+});
 
 // ─── Actions ───────────────────────────────────────────────
 async function reconnect(next: "simulated-arm" | "simulated-humanoid"): Promise<void> {

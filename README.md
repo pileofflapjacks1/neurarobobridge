@@ -208,6 +208,8 @@ npm run demo           # local Vite demo (http://localhost:5174)
 npm run build:demo     # static build → demo/dist (Vercel output)
 ```
 
+The demo's **Intent telemetry** panel charts recent simulated intentions (confidence, accepted / rejected, gate and end-to-end latency against the `latencySlo` budget), shows the running skill or composed skill chain as a step strip, and lists the ROS 2 envelopes a dry-run `Ros2TopicBackend` would publish. It reads bridge events only; no implant or decoder is connected.
+
 ---
 
 ## Architecture
@@ -290,7 +292,7 @@ npm run test:scenarios   # CI scenarios only
 npm run test:e2e         # demo smoke test in headless Chromium (Playwright)
 ```
 
-`test:e2e` builds the demo, serves it with `vite preview` on port 4174, and clicks through connect, arm pick, the proximity rejection, humanoid go-to with confirm, the top-down view, and e-stop. It fails on any console error or a blank canvas. First run locally: `npx playwright install chromium`.
+`test:e2e` builds the demo, serves it with `vite preview` on port 4174, and clicks through connect, arm pick, the telemetry panel (mixed-confidence burst, ROS 2 envelopes, composed skill chain), the proximity rejection, humanoid go-to with confirm, the top-down view, and e-stop. It fails on any console error or a blank canvas. First run locally: `npx playwright install chromium`.
 
 CI: GitHub Actions on `main` / PRs (typecheck · tests · library + demo build · demo smoke test).
 
@@ -343,7 +345,7 @@ npm run build
 import { NeuraRoboBridge } from "neurarobobridge";
 ```
 
-Version **0.4.3** · package name `neurarobobridge`.
+Version **0.4.4** · package name `neurarobobridge`.
 
 ```bash
 npm run example:stream   # decoded intent → skills → ROS 2 envelopes

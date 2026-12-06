@@ -6,6 +6,10 @@
 import {
   NeuraRoboBridge,
   registerSkill,
+  composeSkills,
+  getSkill,
+  Ros2TopicBackend,
+  MemoryRos2Client,
   baseToWorld,
   basePoseOf,
   type RobotState,
@@ -16,8 +20,10 @@ import {
   type SkillDefinition,
   type ProximityCapsule,
   type Zone3,
+  type Ros2Message,
 } from "neurarobobridge";
 import { RobotViz, type VizContext, type VizMode } from "./viz";
+import { IntentTelemetry, type ChainStep, type Ros2Line } from "./telemetry";
 import "./styles.css";
 
 const hangSkill: SkillDefinition = {
@@ -33,6 +39,13 @@ const hangSkill: SkillDefinition = {
   ],
 };
 registerSkill(hangSkill);
+
+/** Composed demo chain: pick → place → wave, registered per click with base-relative targets. */
+const CHAIN_SKILL = "pick_place_wave";
+
+/** Shared by the bridge config and the telemetry panel's threshold / SLO lines. */
+const MIN_CONFIDENCE = 0.75;
+const LATENCY_SLO = { maxGateMs: 40, maxEndToEndMs: 250 };
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 
@@ -126,6 +139,9 @@ app.innerHTML = `
           <button type="button" class="skill" data-skill="wave" disabled>Wave</button>
           <button type="button" class="skill" data-skill="home" data-kind="home" disabled>Home</button>
         </div>
+        <div class="row">
+          <button type="button" class="skill" data-skill="${CHAIN_SKILL}" disabled>Pick → place → wave (chain)</button>
+        </div>
         <div id="humanoidSkills" hidden>
           <div class="row">
             <button type="button" class="skill humanoid-skill" data-skill="go_to" disabled>Go to</button>
@@ -183,6 +199,7 @@ app.innerHTML = `
         </div>
         <div class="row">
           <button type="button" id="btnNearHuman" disabled>Near human (proximity)</button>
+          <button type="button" id="btnBurst" disabled>Mixed-confidence burst</button>
         </div>
         <p class="hint">
           Keys: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move ·
@@ -212,6 +229,7 @@ app.innerHTML = `
         Generic simulated robots and a simulated operator — not affiliated with Optimus, Neuralink, or any commercial product.
         Purple pulses are intentions; red ones were rejected by the safety layer.
       </p>
+      <div class="section-gap telemetry" id="telemetry"></div>
       <div class="section-gap">
         <h2>Event log</h2>
         <div id="log"></div>
@@ -249,6 +267,11 @@ const btnFaster = $("#btnFaster") as HTMLButtonElement;
 const btnLowConf = $("#btnLowConf") as HTMLButtonElement;
 const btnKeepOut = $("#btnKeepOut") as HTMLButtonElement;
 const btnNearHuman = $("#btnNearHuman") as HTMLButtonElement;
+const btnBurst = $("#btnBurst") as HTMLButtonElement;
+const telemetry = new IntentTelemetry($("#telemetry"), {
+  minConfidence: MIN_CONFIDENCE,
+  ...LATENCY_SLO,
+});
 const latencyText = $("#latencyText");
 const btnForceTimeout = $("#btnForceTimeout") as HTMLButtonElement;
 const btnExportJson = $("#btnExportJson") as HTMLButtonElement;
@@ -315,6 +338,15 @@ let rafId = 0;
 let pendingConfirmId: string | null = null;
 /** Alternates Go to between two base goals so a second confirm walks again. */
 let goToFlip = false;
+/**
+ * Dry-run ROS 2 mirror: every command the bridge issues is also mapped by a
+ * Ros2TopicBackend into an in-memory client, so the panel can list the
+ * envelopes a rosbridge / rclnodejs adapter would publish. Nothing is sent.
+ */
+let ros2Mirror = createRos2Mirror();
+/** taskId of the skill shown in the chain strip. */
+let chainTaskId: string | null = null;
+let chainSteps: ChainStep[] = [];
 
 function createBridge(): NeuraRoboBridge {
   const humanoid = robotBackend === "simulated-humanoid";
@@ -324,7 +356,7 @@ function createBridge(): NeuraRoboBridge {
     logLevel: "warn",
     recording: true,
     safety: {
-      minConfidence: 0.75,
+      minConfidence: MIN_CONFIDENCE,
       maxIntentionsPerSecond: 20,
       minCommandIntervalMs: 40,
       enableEmergencyStop: true,
@@ -337,8 +369,7 @@ function createBridge(): NeuraRoboBridge {
       maxIntentionAgeMs: 2000,
       maxTaskAgeMs: 5000,
       latencySlo: {
-        maxGateMs: 40,
-        maxEndToEndMs: 250,
+        ...LATENCY_SLO,
         emitFeedback: true,
         emitSafetyEvent: false,
       },
@@ -361,6 +392,100 @@ function createBridge(): NeuraRoboBridge {
     simulatedHumanoid: { tickHz: 24 },
   });
 }
+
+function createRos2Mirror(): { backend: Ros2TopicBackend; client: MemoryRos2Client; seen: number } {
+  const client = new MemoryRos2Client();
+  const backend = new Ros2TopicBackend({ client });
+  void backend.connect();
+  return { backend, client, seen: 0 };
+}
+
+async function mirrorToRos2(cmd: RobotCommand): Promise<void> {
+  const mirror = ros2Mirror;
+  await mirror.backend.execute(cmd);
+  if (mirror !== ros2Mirror) return; // backend switched meanwhile
+  const fresh = mirror.client.published.slice(mirror.seen);
+  mirror.seen = mirror.client.published.length;
+  // Keep the in-memory list bounded.
+  if (mirror.client.published.length > 200) {
+    mirror.client.clear();
+    mirror.seen = 0;
+  }
+  telemetry.noteRos2(fresh.map(rosLine));
+}
+
+function rosLine(m: Ros2Message): Ros2Line {
+  const p = m.payload as {
+    kind?: unknown;
+    position?: unknown;
+    speed?: unknown;
+    data?: unknown;
+  };
+  const parts: string[] = [];
+  if (typeof p.kind === "string") parts.push(p.kind);
+  if (typeof p.position === "number") parts.push(`grip=${p.position.toFixed(2)}`);
+  else if (p.position && typeof p.position === "object") {
+    const v = p.position as { x: number; y: number; z: number };
+    parts.push(`(${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)})`);
+  }
+  if (typeof p.speed === "number") parts.push(`v=${p.speed.toFixed(2)}`);
+  if (p.data !== undefined) parts.push(`data=${String(p.data)}`);
+  const task = (m.payload as { task?: { name?: unknown } }).task;
+  if (task && typeof task.name === "string") parts.push(task.name);
+  return { topic: m.topic, type: m.type, summary: parts.join(" "), stamp: m.stamp };
+}
+
+/** Rebuild the planned steps of a skill so the strip can show the whole chain up front. */
+function previewSteps(s: ActiveSkill): ChainStep[] {
+  try {
+    const def = getSkill(s.skillName);
+    const state = lastState ?? bridge.getRobotBackend().getState();
+    const steps = def?.build({
+      taskId: s.taskId,
+      intentionId: s.intentionId,
+      task: s.skillName,
+      position: lastTaskPosition,
+      robotState: state,
+      capabilities: bridge.getCapabilities(),
+      modulation: s.modulation,
+      world: null,
+    });
+    if (steps && steps.length === s.stepCount) {
+      return steps.map((st) => ({
+        id: st.id,
+        label: st.label ?? st.id,
+        node: st.id.includes(".") ? st.id.split(".")[0]! : s.skillName,
+      }));
+    }
+  } catch {
+    /* fall through to generic slots */
+  }
+  return Array.from({ length: s.stepCount }, (_, k) => ({
+    id: `step${k}`,
+    label: `step ${k + 1}`,
+    node: s.skillName,
+  }));
+}
+
+function trackChain(s: ActiveSkill): void {
+  if (s.taskId !== chainTaskId) {
+    chainTaskId = s.taskId;
+    chainSteps = previewSteps(s);
+  }
+  if (s.currentStepId) {
+    const k = chainSteps.findIndex((st) => st.id === s.currentStepId);
+    if (k >= 0 && chainSteps[k]!.label.startsWith("step ")) chainSteps[k]!.label = s.currentStepId;
+  }
+  telemetry.setChain({
+    skill: s.skillName,
+    status: s.status,
+    steps: chainSteps,
+    stepIndex: s.stepIndex,
+  });
+}
+
+/** Last task position injected, so the chain preview builds with the same target. */
+let lastTaskPosition: { x: number; y: number; z: number } | undefined;
 
 function showNeedsHelp(message: string): void {
   helpText.textContent = message;
@@ -441,11 +566,16 @@ function wireBridge(b: NeuraRoboBridge): void {
   b.on("intention", (i) => {
     log(`intention ${i.kind} conf=${i.confidence.toFixed(2)}`);
     viz.pulse(true, i.kind);
+    telemetry.noteIntention(i);
   });
-  b.on("command", (c) => log(`command ${c.kind}`, "tag-ok"));
+  b.on("command", (c) => {
+    log(`command ${c.kind}`, "tag-ok");
+    void mirrorToRos2(c);
+  });
   b.on("intentionRejected", (i, r) => {
     log(`rejected ${i.kind}: ${r}`, "tag-warn");
     viz.pulse(false, i.kind);
+    telemetry.noteRejected(i.id, r);
   });
   b.on("safetyEvent", (e) => {
     log(
@@ -458,6 +588,7 @@ function wireBridge(b: NeuraRoboBridge): void {
   b.on("skill", (s) => {
     updateSkillUi(s);
     trackVizSkill(s);
+    trackChain(s);
     if (
       s.status === "running" ||
       s.status === "succeeded" ||
@@ -482,7 +613,10 @@ function wireBridge(b: NeuraRoboBridge): void {
     // state does not rebuild the whole sidebar.
     renderStatus();
   });
-  b.on("pendingConfirm", (p) => showConfirm(p));
+  b.on("pendingConfirm", (p) => {
+    showConfirm(p);
+    telemetry.noteAwaitingConfirm(p.intentionId);
+  });
   b.on("feedback", (f) => {
     if (f.kind === "confirm_timeout") {
       if (b.getPendingConfirmations().length === 0) {
@@ -506,6 +640,7 @@ function wireBridge(b: NeuraRoboBridge): void {
     const e2e = s.endToEndMs !== undefined ? `${s.endToEndMs}ms e2e` : "—";
     const exec = s.executeMs !== undefined ? `${s.executeMs}ms exec` : "—";
     latencyText.textContent = `Latency: gate ${s.gateMs}ms · ${exec} · ${e2e}`;
+    telemetry.noteLatency(s);
   });
   b.on("error", (e) => log(`error ${e.context}: ${e.error.message}`, "tag-err"));
 }
@@ -571,6 +706,7 @@ function refreshUi(): void {
   btnLowConf.disabled = !connected;
   btnKeepOut.disabled = !connected;
   btnNearHuman.disabled = !connected;
+  btnBurst.disabled = !connected;
   btnForceTimeout.disabled = !connected || !enabled;
   btnExportJson.disabled = !connected;
   btnExportText.disabled = !connected;
@@ -707,6 +843,11 @@ async function reconnect(next: "simulated-arm" | "simulated-humanoid"): Promise<
   vizSkill = null;
   vizGoal = null;
   viz.reset(next);
+  ros2Mirror = createRos2Mirror();
+  chainTaskId = null;
+  chainSteps = [];
+  lastTaskPosition = undefined;
+  telemetry.reset();
   hideConfirm();
   updateSkillUi(null);
   log(`robot backend → ${robotBackend}`, "tag-skill");
@@ -835,6 +976,8 @@ app.querySelectorAll<HTMLButtonElement>(".skill").forEach((btn) => {
     if ((skill === "go_to" || skill === "follow_me") && position) {
       vizGoal = { x: position.x, y: position.y };
     }
+    if (skill === CHAIN_SKILL) registerChainSkill();
+    lastTaskPosition = position;
     bridge.injectIntention({
       kind: "task",
       confidence: 0.93,
@@ -847,6 +990,27 @@ app.querySelectorAll<HTMLButtonElement>(".skill").forEach((btn) => {
     });
   };
 });
+
+/**
+ * Register the composed chain with targets relative to the current base, so
+ * the same button works for the fixed arm and a humanoid that has walked.
+ * No preconditions: the strip should show all three nodes every run.
+ */
+function registerChainSkill(): void {
+  const base = basePoseOf(lastState);
+  registerSkill(
+    composeSkills({
+      name: CHAIN_SKILL,
+      description: "Pick, place, then wave (composed skill chain)",
+      requiresManipulation: true,
+      nodes: [
+        { skill: "pick_object", idPrefix: "pick", position: baseToWorld({ x: 0.35, y: 0.08, z: 0.22 }, base) },
+        { skill: "place_object", idPrefix: "place", position: baseToWorld({ x: -0.25, y: 0.12, z: 0.22 }, base) },
+        { skill: "wave", idPrefix: "wave", position: baseToWorld({ x: 0.3, y: 0.15, z: 0.55 }, base) },
+      ],
+    })
+  );
+}
 
 btnConfirm.onclick = () => {
   const id = pendingConfirmId;
@@ -927,6 +1091,27 @@ btnNearHuman.onclick = () => {
     payload: { target: { ...humanProximityFor(robotBackend)[0]!.center } },
   });
   log("Intentional goal into caregiver proximity capsule", "tag-warn");
+};
+
+/** Simulated decoder burst: small back-and-forth moves at mixed confidence (some below threshold). */
+btnBurst.onclick = () => {
+  // Accepted ones (≥ 0.75) alternate +x / −x so the burst nets out to no drift.
+  const burst: [number, number][] = [
+    [0.95, 0.04], [0.58, -0.04], [0.88, -0.04], [0.42, 0.04],
+    [0.81, 0.04], [0.69, -0.04], [0.9, -0.04],
+  ];
+  burst.forEach(([confidence, dx], k) => {
+    window.setTimeout(() => {
+      if (!bridge.isConnected()) return;
+      bridge.injectIntention({
+        kind: "move",
+        confidence,
+        source: "sim-decoder",
+        payload: { target: { x: dx, y: 0, z: 0 }, relative: true, speed: modSpeed },
+      });
+    }, k * 140);
+  });
+  log("Simulated decoder burst: 7 moves, confidence 0.42–0.95", "tag-skill");
 };
 
 btnForceTimeout.onclick = () => {

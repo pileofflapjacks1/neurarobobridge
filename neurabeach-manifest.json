@@ -28,6 +28,6 @@
   "repository": "https://github.com/pileofflapjacks1/neurarobobridge",
   "suite_role": "middleware",
   "depends_on": [],
-  "adapter_maturity": "plugin_ready",
+  "adapter_maturity": "open_stack",
   "banned_claims": true
 }

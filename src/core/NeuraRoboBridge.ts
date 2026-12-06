@@ -22,6 +22,7 @@ import {
 import {
   registerBuiltinRobotBackends,
   createRobotBackend,
+  resolveCommandFrame,
   type RobotBackend,
 } from "../robot/index.js";
 import { SessionRecorder } from "../recording/SessionRecorder.js";
@@ -1041,7 +1042,65 @@ export class NeuraRoboBridge extends TypedEventEmitter<NeuraRoboBridgeEvents> {
     }
   }
 
-  private async executeSkillCommand(command: RobotCommand): Promise<void> {
+  /**
+   * Execute one skill step. Base-frame hand targets are resolved to world
+   * using the current base pose, then motion steps go through the policy
+   * plugins so keep-out / proximity checks see the world-frame goal the robot
+   * will actually reach. A blocked step throws, which fails the skill and
+   * triggers safe-fail recovery (default: do not move).
+   */
+  private async executeSkillCommand(input: RobotCommand): Promise<void> {
+    let command = resolveCommandFrame(input, this.robot.getState());
+    if (
+      command.kind === "move_to" ||
+      command.kind === "move_delta" ||
+      command.kind === "navigate"
+    ) {
+      const skill = this.skillRuntime.getActive();
+      const stepIntention: NeuralIntention = {
+        id: command.intentionId ?? skill?.intentionId ?? createId("int"),
+        kind: "task",
+        payload: skill ? ({ task: skill.skillName } as TaskPayload) : undefined,
+        confidence: 1,
+        timestamp: Date.now(),
+        source: "skill",
+      };
+      const outcome = this.policyEngine.evaluate({
+        intention: stepIntention,
+        command,
+        robotState: this.robot.getState(),
+        controlMode: this.safety.getControlMode(),
+        capabilities: this.capabilities,
+        activeTask: this.activeTask,
+        holding: this.isHolding(),
+      });
+      if (!outcome.allowed) {
+        const r = outcome.result;
+        const message = r?.message ?? "Skill step blocked by policy";
+        const event = this.safety.record(
+          r?.reason ?? "policy_violation",
+          r?.severity ?? "warning",
+          message,
+          stepIntention.id,
+          command.id,
+          { policyId: r?.policyId, skillStep: true }
+        );
+        this.emitSafety(event);
+        throw new Error(message);
+      }
+      if (outcome.command) command = outcome.command;
+      if (outcome.result?.message && outcome.result.patchCommand) {
+        const event = this.safety.record(
+          "policy_violation",
+          "info",
+          outcome.result.message,
+          stepIntention.id,
+          command.id,
+          { policyId: outcome.result.policyId, patched: true, skillStep: true }
+        );
+        this.emitSafety(event);
+      }
+    }
     this.emit("command", command);
     this.recorder?.recordCommand(command);
     await this.safeExecute(command);

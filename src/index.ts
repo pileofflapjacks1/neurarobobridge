@@ -70,8 +70,16 @@ export {
   Ros2TopicBackend,
   MemoryRos2Client,
   DEFAULT_ROS2_TOPICS,
+  yawFromQuat,
+  quatFromYaw,
+  rotateYaw,
+  basePoseOf,
+  baseToWorld,
+  worldToBase,
+  resolveCommandFrame,
 } from "./robot/index.js";
 export type {
+  CommandFrame,
   RobotBackend,
   RobotBackendStatus,
   RobotBackendFactory,

@@ -1,13 +1,36 @@
 /**
  * Built-in shared-autonomy skills for arm + humanoid simulators.
+ *
+ * Frames: an explicit task `position` or a world-object position is a
+ * world-frame point. A skill's built-in default hand target is relative to the
+ * robot base (forward, left, height) and its steps carry `frame: "base"`; the
+ * bridge converts them to world using the base pose at execution time, before
+ * policies check them. Arm deltas (pull, tilt) are always body-relative.
+ * For a fixed-base arm the two frames coincide.
  */
 
 import type { SkillDefinition, SkillContext, SkillStep } from "./types.js";
 import type { Vec3 } from "../types/intention.js";
-import { resolveTargetPosition } from "./world.js";
+import { findWorldObject } from "./world.js";
 
+type Frame = "world" | "base";
+
+/**
+ * Resolve a target: explicit position / world object → world frame;
+ * the skill's own default → base frame.
+ */
+function targetOf(ctx: SkillContext, fallback: Vec3): { p: Vec3; frame: Frame } {
+  if (ctx.position) return { p: { ...ctx.position }, frame: "world" };
+  if (ctx.target) {
+    const obj = findWorldObject(ctx.world, ctx.target);
+    if (obj) return { p: { ...obj.position }, frame: "world" };
+  }
+  return { p: { ...fallback }, frame: "base" };
+}
+
+/** World-frame-only resolution (navigation goals). */
 function pos(ctx: SkillContext, fallback: Vec3): Vec3 {
-  return resolveTargetPosition(ctx.world, ctx.target, ctx.position, fallback);
+  return targetOf(ctx, fallback).p;
 }
 
 function speed(ctx: SkillContext, base = 0.5): number {
@@ -25,7 +48,7 @@ export const pickObjectSkill: SkillDefinition = {
   description: "Approach target, grasp, lift",
   requiresManipulation: true,
   build(ctx): SkillStep[] {
-    const target = pos(ctx, { x: 0.35, y: 0.1, z: 0.25 });
+    const { p: target, frame } = targetOf(ctx, { x: 0.35, y: 0.1, z: 0.25 });
     const approach = { ...target, z: target.z + 0.12 };
     const lift = { ...target, z: target.z + 0.2 };
     const s = speed(ctx, 0.55);
@@ -37,6 +60,7 @@ export const pickObjectSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: approach },
+          frame,
           speed: s,
         },
       },
@@ -47,6 +71,7 @@ export const pickObjectSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: target },
+          frame,
           speed: s * 0.7,
         },
       },
@@ -66,6 +91,7 @@ export const pickObjectSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: lift },
+          frame,
           speed: s * 0.6,
         },
       },
@@ -78,7 +104,7 @@ export const placeObjectSkill: SkillDefinition = {
   description: "Move to place pose and release",
   requiresManipulation: true,
   build(ctx): SkillStep[] {
-    const target = pos(ctx, { x: -0.25, y: 0.15, z: 0.25 });
+    const { p: target, frame } = targetOf(ctx, { x: -0.25, y: 0.15, z: 0.25 });
     const approach = { ...target, z: target.z + 0.12 };
     const s = speed(ctx, 0.5);
     return [
@@ -88,6 +114,7 @@ export const placeObjectSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: approach },
+          frame,
           speed: s,
         },
       },
@@ -98,6 +125,7 @@ export const placeObjectSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: target },
+          frame,
           speed: s * 0.7,
         },
       },
@@ -114,6 +142,7 @@ export const placeObjectSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: approach },
+          frame,
           speed: s,
         },
       },
@@ -126,7 +155,7 @@ export const handOverSkill: SkillDefinition = {
   description: "Present object for human hand-over",
   requiresManipulation: true,
   build(ctx): SkillStep[] {
-    const present = pos(ctx, { x: 0.35, y: 0.0, z: 0.55 });
+    const { p: present, frame } = targetOf(ctx, { x: 0.35, y: 0.0, z: 0.55 });
     const s = speed(ctx, 0.4);
     return [
       {
@@ -135,6 +164,7 @@ export const handOverSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: present },
+          frame,
           speed: s,
         },
       },
@@ -194,7 +224,7 @@ export const openDoorSkill: SkillDefinition = {
   description: "Approach and open (abstracted)",
   requiresManipulation: true,
   build(ctx): SkillStep[] {
-    const handle = pos(ctx, { x: 0.45, y: 0.0, z: 0.9 });
+    const { p: handle, frame } = targetOf(ctx, { x: 0.45, y: 0.0, z: 0.9 });
     const s = speed(ctx, 0.35);
     return [
       {
@@ -203,6 +233,7 @@ export const openDoorSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: handle },
+          frame,
           speed: s,
         },
       },
@@ -218,6 +249,7 @@ export const openDoorSkill: SkillDefinition = {
         delayMs: 300,
         command: {
           kind: "move_delta",
+          frame: "base",
           pose: { position: { x: -0.15, y: 0, z: 0 } },
           speed: s * 0.5,
         },
@@ -297,7 +329,7 @@ export const pushButtonSkill: SkillDefinition = {
   description: "Approach and press a button / switch",
   requiresManipulation: true,
   build(ctx): SkillStep[] {
-    const target = pos(ctx, { x: 0.4, y: 0, z: 0.5 });
+    const { p: target, frame } = targetOf(ctx, { x: 0.4, y: 0, z: 0.5 });
     const approach = { ...target, z: target.z + 0.08 };
     const press = { ...target, x: target.x + 0.02 };
     const s = speed(ctx, 0.4);
@@ -308,6 +340,7 @@ export const pushButtonSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: approach },
+          frame,
           speed: s,
         },
       },
@@ -318,6 +351,7 @@ export const pushButtonSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: press },
+          frame,
           speed: s * 0.5,
         },
       },
@@ -328,6 +362,7 @@ export const pushButtonSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: approach },
+          frame,
           speed: s,
         },
       },
@@ -340,7 +375,7 @@ export const pourSkill: SkillDefinition = {
   description: "Tilt to pour (abstracted; assumes already holding)",
   requiresManipulation: true,
   build(ctx): SkillStep[] {
-    const spout = pos(ctx, { x: 0.3, y: 0.1, z: 0.4 });
+    const { p: spout, frame } = targetOf(ctx, { x: 0.3, y: 0.1, z: 0.4 });
     const s = speed(ctx, 0.35);
     return [
       {
@@ -349,6 +384,7 @@ export const pourSkill: SkillDefinition = {
         command: {
           kind: "move_to",
           pose: { position: spout },
+          frame,
           speed: s,
         },
       },
@@ -358,6 +394,7 @@ export const pourSkill: SkillDefinition = {
         delayMs: 300,
         command: {
           kind: "move_delta",
+          frame: "base",
           pose: { position: { x: 0, y: 0.05, z: -0.02 } },
           speed: s * 0.5,
         },
@@ -368,6 +405,7 @@ export const pourSkill: SkillDefinition = {
         delayMs: 400,
         command: {
           kind: "move_delta",
+          frame: "base",
           pose: { position: { x: 0, y: -0.05, z: 0.02 } },
           speed: s * 0.5,
         },

@@ -77,12 +77,31 @@ Validated command for backends:
 
 - `kind`: `move_to | move_delta | set_gripper | navigate | stop | home | estop | custom`
 - Optional `pose`, `joints`, `gripper`, `goal`, `speed`, …
+- `frame?`: `"world"` (default) or `"base"` for `pose` — see [Coordinate frames](#coordinate-frames)
 - `intentionId` for traceability
 - `forced` for e-stop / system stops
 
 ### `RobotState`
 
 Feedback snapshot: `mode`, `pose`, `joints`, `grippers`, `basePose`, messages.
+`pose` (end effector / hand) and `basePose` are both in the **world** frame.
+
+## Coordinate frames
+
+One convention for every backend, policy, and skill:
+
+| Frame | Origin / axes | Used by |
+|-------|---------------|---------|
+| **world** | Fixed scene frame, z up | `RobotState.pose`, `RobotState.basePose`, navigate goals, task `position`, world objects, keep-out / geofence / speed zones, proximity capsules |
+| **base** | `basePose.position`, rotated by base yaw about +z; +x forward, +y left, z = height | Skill default hand targets and body-relative deltas (`frame: "base"`) |
+
+- A fixed-base arm sits at the world origin with zero yaw, so the frames coincide and nothing changes for it.
+- The simulated humanoid reports its hand in world. When the base walks or turns, the hand is carried with it rigidly, so the hand stays in the same place relative to the body.
+- A command with `frame: "base"` is resolved to world by the bridge (`resolveCommandFrame` in `src/robot/frames.ts`) using the base pose **at the moment the step executes**. A base-frame `move_delta` is rotated into world and turned into an absolute `move_to`, so policies see where the hand will end up. Backends receive world-frame poses only (the humanoid sim also resolves `frame: "base"` itself if called directly).
+- Every skill motion step (`move_to`, `move_delta`, `navigate`) runs through the policy plugins **after** frame resolution. A blocked step fails the skill (`needs_help` + safe-fail recovery) — the robot does not move toward the blocked goal.
+- `navigate` with no `yaw` turns the base toward the goal while it walks; an explicit `yaw` is kept. The arrival wait covers both position and heading.
+
+Helpers exported from the package: `baseToWorld`, `worldToBase`, `basePoseOf`, `yawFromQuat`, `quatFromYaw`, `rotateYaw`, `resolveCommandFrame`.
 
 ### `SafetyEvent`
 

@@ -1,6 +1,11 @@
 /**
  * Simplified simulated humanoid: mobile base + dual arm stubs.
  * Designed as a stand-in for future Optimus-style adapters — not a real API.
+ *
+ * Frames: `RobotState.pose` (the hand) and `RobotState.basePose` are both in
+ * the world frame. When the base walks or turns, the hand is carried along
+ * rigidly. Base-frame commands (`frame: "base"`) are resolved to world here as
+ * a fallback; the bridge normally resolves them first. See ./frames.ts.
  */
 
 import type { RobotBackend, RobotBackendStatus } from "./types.js";
@@ -13,6 +18,10 @@ import { humanoidCapabilities } from "../types/capabilities.js";
 import { createId } from "../core/id.js";
 import type { Logger } from "../core/Logger.js";
 import { ArrivalGate } from "./ArrivalGate.js";
+import { baseToWorld, quatFromYaw, resolveCommandFrame, rotateYaw } from "./frames.js";
+
+/** Hand rest pose in the base frame (forward, left, height). */
+const HAND_REST: Vec3 = { x: 0.3, y: 0.2, z: 1.0 };
 
 type StateHandler = (s: RobotState) => void;
 type FeedbackHandler = (f: RobotFeedback) => void;
@@ -29,10 +38,12 @@ export class SimulatedHumanoidBackend implements RobotBackend {
   private targetBase: Vec3 | null = null;
   private targetYaw: number | null = null;
   private targetEe: Vec3 | null = null;
+  /** "base": targetEe is relative to the moving base (rest pose while homing). */
+  private targetEeFrame: "world" | "base" = "world";
   private eeSpeed = 0.35;
   private arrivedMessage = "At goal";
   private readonly arrival = new ArrivalGate();
-  private eePose: Pose = { position: { x: 0.3, y: 0.2, z: 1.0 } };
+  private eePose: Pose = { position: { ...HAND_REST } };
   private gripperOpen = 1;
   private lastCommandId?: string;
   private message?: string;
@@ -90,8 +101,9 @@ export class SimulatedHumanoidBackend implements RobotBackend {
     return () => this.feedbackHandlers.delete(handler);
   }
 
-  async execute(command: RobotCommand): Promise<void> {
+  async execute(input: RobotCommand): Promise<void> {
     if (!this.connected) throw new Error("Humanoid not connected");
+    const command = resolveCommandFrame(input, this.buildState());
     if (this.estop && command.kind !== "estop") {
       this.message = "Ignored — e-stop";
       this.emitState();
@@ -112,14 +124,17 @@ export class SimulatedHumanoidBackend implements RobotBackend {
       case "home":
         this.targetBase = { x: 0, y: 0, z: 0 };
         this.targetYaw = 0;
-        this.targetEe = { x: 0.3, y: 0.2, z: 1.0 };
+        // Rest pose is body-relative so the hand stays with the body while walking home.
+        this.targetEe = { ...HAND_REST };
+        this.targetEeFrame = "base";
         this.eeSpeed = 0.35;
         if (await this.trackUntilArrived("Homing", "At goal")) return;
         break;
       case "navigate":
         if (command.goal) {
           this.targetBase = { ...command.goal };
-          this.targetYaw = command.yaw ?? null;
+          // Face the goal while walking unless an explicit heading is given.
+          this.targetYaw = command.yaw ?? this.headingTo(command.goal);
           if (
             await this.trackUntilArrived(
               `Navigating to (${command.goal.x.toFixed(2)}, ${command.goal.y.toFixed(2)})`,
@@ -142,6 +157,7 @@ export class SimulatedHumanoidBackend implements RobotBackend {
                 }
               : { ...command.pose.position };
           this.targetEe = goal;
+          this.targetEeFrame = "world";
           this.eeSpeed = eeMetersPerSec(command.speed);
           if (await this.trackUntilArrived("Arm motion", "At pose")) return;
         }
@@ -181,6 +197,7 @@ export class SimulatedHumanoidBackend implements RobotBackend {
               z: 0,
             };
           }
+          if (this.targetBase) this.targetYaw = this.headingTo(this.targetBase);
         }
         if (name === "wave") {
           this.eePose = {
@@ -225,7 +242,7 @@ export class SimulatedHumanoidBackend implements RobotBackend {
           this.maxSpeed = Math.max(0.05, command.modulate.speed * (this.config.maxBaseSpeed ?? 0.8));
         }
         if (command.modulate?.yawDelta) {
-          this.baseYaw += command.modulate.yawDelta;
+          this.moveBase(0, 0, command.modulate.yawDelta);
         }
         this.message = "Modulating";
         break;
@@ -289,8 +306,7 @@ export class SimulatedHumanoidBackend implements RobotBackend {
       if (dist > 0.02) {
         moving = true;
         const step = Math.min(speed * dt, dist);
-        this.base.position.x += (dx / dist) * step;
-        this.base.position.y += (dy / dist) * step;
+        this.moveBase((dx / dist) * step, (dy / dist) * step, 0);
       } else {
         this.targetBase = null;
       }
@@ -301,17 +317,18 @@ export class SimulatedHumanoidBackend implements RobotBackend {
       if (Math.abs(dyaw) > 0.02) {
         moving = true;
         const step = Math.sign(dyaw) * Math.min(1.5 * dt, Math.abs(dyaw));
-        this.baseYaw += step;
+        this.moveBase(0, 0, step);
       } else {
-        this.baseYaw = this.targetYaw;
+        this.moveBase(0, 0, dyaw);
         this.targetYaw = null;
       }
     }
 
     if (this.targetEe) {
-      const dx = this.targetEe.x - this.eePose.position.x;
-      const dy = this.targetEe.y - this.eePose.position.y;
-      const dz = this.targetEe.z - this.eePose.position.z;
+      const goal = this.eeGoalWorld(this.targetEe);
+      const dx = goal.x - this.eePose.position.x;
+      const dy = goal.y - this.eePose.position.y;
+      const dz = goal.z - this.eePose.position.z;
       const dist = Math.hypot(dx, dy, dz);
       if (dist > 0.02) {
         moving = true;
@@ -319,8 +336,8 @@ export class SimulatedHumanoidBackend implements RobotBackend {
         this.eePose.position.x += (dx / dist) * step;
         this.eePose.position.y += (dy / dist) * step;
         this.eePose.position.z += (dz / dist) * step;
-      } else {
-        this.eePose = { position: { ...this.targetEe } };
+      } else if (!this.targetBase && this.targetYaw === null) {
+        this.eePose = { position: { ...goal } };
         this.targetEe = null;
       }
     }
@@ -377,16 +394,50 @@ export class SimulatedHumanoidBackend implements RobotBackend {
     ) {
       return true;
     }
-    if (this.targetEe && hypot3(this.targetEe, this.eePose.position) > 0.02) {
+    if (
+      this.targetEe &&
+      hypot3(this.eeGoalWorld(this.targetEe), this.eePose.position) > 0.02
+    ) {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Move the base by a world-frame translation and a yaw step, carrying the
+   * hand along rigidly so `eePose` stays fixed relative to the body.
+   */
+  private moveBase(dx: number, dy: number, dyaw: number): void {
+    const b = this.base.position;
+    const e = this.eePose.position;
+    const rel = rotateYaw({ x: e.x - b.x, y: e.y - b.y, z: e.z }, dyaw);
+    b.x += dx;
+    b.y += dy;
+    this.baseYaw = wrapAngle(this.baseYaw + dyaw);
+    this.eePose = {
+      ...this.eePose,
+      position: { x: b.x + rel.x, y: b.y + rel.y, z: rel.z },
+    };
+  }
+
+  private eeGoalWorld(t: Vec3): Vec3 {
+    if (this.targetEeFrame !== "base") return t;
+    return baseToWorld(t, { position: this.base.position, yaw: this.baseYaw });
+  }
+
+  /** Yaw that faces `goal`, or null when already there (keep heading). */
+  private headingTo(goal: Vec3): number | null {
+    const dx = goal.x - this.base.position.x;
+    const dy = goal.y - this.base.position.y;
+    if (Math.hypot(dx, dy) <= 0.02) return null;
+    return Math.atan2(dy, dx);
   }
 
   private clearTargets(): void {
     this.targetBase = null;
     this.targetYaw = null;
     this.targetEe = null;
+    this.targetEeFrame = "world";
   }
 
   renderText(): string {
@@ -397,15 +448,10 @@ export class SimulatedHumanoidBackend implements RobotBackend {
   private buildState(): RobotState {
     return {
       mode: this.mode,
-      pose: this.eePose,
+      pose: { position: { ...this.eePose.position } },
       basePose: {
         position: { ...this.base.position },
-        orientation: {
-          w: Math.cos(this.baseYaw / 2),
-          x: 0,
-          y: 0,
-          z: Math.sin(this.baseYaw / 2),
-        },
+        orientation: quatFromYaw(this.baseYaw),
       },
       grippers: [{ name: "right_hand", open: this.gripperOpen }],
       lastCommandId: this.lastCommandId,
@@ -461,11 +507,14 @@ function hypot3(a: Vec3, b: Vec3): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
+function wrapAngle(a: number): number {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+}
+
 function yawError(target: number, current: number): number {
-  let dyaw = target - current;
-  while (dyaw > Math.PI) dyaw -= 2 * Math.PI;
-  while (dyaw < -Math.PI) dyaw += 2 * Math.PI;
-  return dyaw;
+  return wrapAngle(target - current);
 }
 
 /** Command speed is 0–1. Map it to m/s with a floor so short poses still settle visibly. */

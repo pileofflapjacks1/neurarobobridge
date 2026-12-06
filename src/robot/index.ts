@@ -20,3 +20,13 @@ export type {
   Ros2TopicMap,
   Ros2TopicBackendConfig,
 } from "./Ros2TopicBackend.js";
+export {
+  yawFromQuat,
+  quatFromYaw,
+  rotateYaw,
+  basePoseOf,
+  baseToWorld,
+  worldToBase,
+  resolveCommandFrame,
+} from "./frames.js";
+export type { CommandFrame } from "./frames.js";

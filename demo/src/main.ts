@@ -12,6 +12,7 @@ import {
   type PendingConfirmation,
   type RobotCommand,
   type SkillDefinition,
+  type ProximityCapsule,
 } from "neurarobobridge";
 import { RobotViz, type VizContext, type VizMode } from "./viz";
 import "./styles.css";
@@ -267,6 +268,18 @@ function $<T extends HTMLElement = HTMLElement>(sel: string): T {
 }
 
 // ─── State ─────────────────────────────────────────────────
+/** Caregiver proxy: goals inside radius + clearance are blocked, the soft shell clamps speed. */
+const HUMAN_PROXIMITY: ProximityCapsule[] = [
+  {
+    id: "caregiver",
+    center: { x: 0.15, y: -0.35, z: 0.55 },
+    radius: 0.22,
+    minClearance: 0.12,
+    softRadius: 0.55,
+    maxSpeed: 0.28,
+  },
+];
+
 let robotBackend: "simulated-arm" | "simulated-humanoid" = "simulated-arm";
 let bridge = createBridge();
 let lastState: RobotState | null = null;
@@ -326,16 +339,7 @@ function createBridge(): NeuraRoboBridge {
           max: { x: 1.2, y: 1.2, z: 1.5 },
         },
       ],
-      humanProximity: [
-        {
-          id: "caregiver",
-          center: { x: 0.15, y: -0.35, z: 0.55 },
-          radius: 0.22,
-          minClearance: 0.12,
-          softRadius: 0.55,
-          maxSpeed: 0.28,
-        },
-      ],
+      humanProximity: HUMAN_PROXIMITY,
       noFreeMoveDuringSkill: true,
       noLocomotionWhileGrasping: robotBackend === "simulated-humanoid",
     },
@@ -429,12 +433,14 @@ function wireBridge(b: NeuraRoboBridge): void {
     log(`rejected ${i.kind}: ${r}`, "tag-warn");
     viz.pulse(false, i.kind);
   });
-  b.on("safetyEvent", (e) =>
+  b.on("safetyEvent", (e) => {
     log(
       `safety ${e.reason}: ${e.message}`,
       e.severity === "critical" ? "tag-err" : "tag-warn"
-    )
-  );
+    );
+    const prox = /proximity capsule "([^"]+)"/.exec(e.message);
+    if (prox?.[1]) viz.proximityBlocked(prox[1]);
+  });
   b.on("skill", (s) => {
     updateSkillUi(s);
     trackVizSkill(s);
@@ -623,6 +629,7 @@ function paint(): void {
     skill: vizSkill,
     pending: pending ? { task: pending.task ?? pending.kind } : null,
     goal: vizGoal,
+    proximity: HUMAN_PROXIMITY,
   };
   viz.draw(state, vc, vizMode);
 }

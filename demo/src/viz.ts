@@ -12,7 +12,7 @@
  * Generic shapes, not modelled on any commercial robot.
  */
 
-import type { RobotState } from "neurarobobridge";
+import type { ProximityCapsule, RobotState } from "neurarobobridge";
 
 export type VizMode = "scene" | "schema";
 export type Backend = "simulated-arm" | "simulated-humanoid";
@@ -28,6 +28,30 @@ export interface VizContext {
   pending: { task: string } | null;
   /** Base goal for go_to / follow_me (world, meters). */
   goal: { x: number; y: number } | null;
+  /** Human proximity capsules from the safety config (world, meters). */
+  proximity: ProximityCapsule[];
+}
+
+/** Resolved shells of a proximity capsule, with the policy's defaults. */
+interface ProxShells {
+  id: string;
+  c: V3;
+  body: number;
+  hard: number;
+  soft: number;
+  maxSpeed: number;
+}
+function proxShells(p: ProximityCapsule): ProxShells {
+  const body = p.radius ?? 0.3;
+  const hard = body + (p.minClearance ?? 0.15);
+  return {
+    id: p.id,
+    c: { x: p.center.x, y: p.center.y, z: p.center.z },
+    body,
+    hard,
+    soft: p.softRadius ?? hard + 0.25,
+    maxSpeed: p.maxSpeed ?? 0.25,
+  };
 }
 
 // ─── Vector math ───────────────────────────────────────────
@@ -665,6 +689,8 @@ export class RobotViz {
   private parcel = { alpha: 0, toHuman: 0 };
   private lastSkillKey = "";
   private pulses: Pulse[] = [];
+  /** Last time each proximity capsule blocked a goal (performance.now). */
+  private proxBlocked = new Map<string, number>();
   private backend: Backend = "simulated-arm";
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -695,6 +721,11 @@ export class RobotViz {
     this.door = { x: 0, y: 0, open: 0, alpha: 0, active: false };
     this.parcel = { alpha: 0, toHuman: 0 };
     this.camX = 0.3;
+  }
+
+  /** Flash a proximity capsule after the policy blocked a goal inside it. */
+  proximityBlocked(id: string): void {
+    this.proxBlocked.set(id, performance.now());
   }
 
   /** Visual intention pulse from the BCI side to the robot. */
@@ -927,6 +958,138 @@ export class RobotViz {
       const y = y0 + i * step;
       line(x, y0, x, y0 + n * step, Math.abs(x % 1) < 1e-6);
       line(x0, y, x0 + n * step, y, Math.abs(y % 1) < 1e-6);
+    }
+  }
+
+  /** Human proximity capsules: body proxy, hard block shell, soft slow shell. */
+  private pushProximity(cam: Camera, items: Item[], vc: VizContext): void {
+    const { ctx } = this;
+    const ee = this.eeWorld(vc);
+    const now = performance.now();
+    for (const z of vc.proximity.map(proxShells)) {
+      const d = len(sub(ee, z.c));
+      const inSoft = d < z.soft && d >= z.hard;
+      const blockAge = (now - (this.proxBlocked.get(z.id) ?? -1e9)) / 1000;
+      const blocked = blockAge < 1.6 ? 1 - blockAge / 1.6 : 0;
+      const pc = project(cam, z.c);
+      const floor = v3(z.c.x, z.c.y, 0.003);
+
+      // Floor footprint + stem (drawn with the floor props)
+      items.push({
+        d: 1e6 - 3,
+        draw: () => {
+          ctx.save();
+          floorCirclePath(ctx, cam, floor, z.soft);
+          const fp = project(cam, floor);
+          const g = ctx.createRadialGradient(fp.x, fp.y, 0, fp.x, fp.y, z.soft * fp.s);
+          g.addColorStop(0, rgba(COL.warn, 0.06));
+          g.addColorStop(1, rgba(COL.warn, 0.01));
+          ctx.fillStyle = g;
+          ctx.fill();
+          ctx.setLineDash([5, 5]);
+          ctx.lineDashOffset = this.t * 10;
+          ctx.strokeStyle = rgba(COL.warn, inSoft ? 0.75 : 0.4);
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          floorCirclePath(ctx, cam, floor, z.hard);
+          ctx.fillStyle = rgba("#ff7a59", 0.04 + 0.2 * blocked);
+          ctx.fill();
+          ctx.strokeStyle = rgba("#ff7a59", 0.35 + 0.5 * blocked);
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.strokeStyle = rgba(COL.warn, 0.35);
+          ctx.setLineDash([2, 4]);
+          ctx.beginPath();
+          ctx.moveTo(fp.x, fp.y);
+          ctx.lineTo(pc.x, pc.y);
+          ctx.stroke();
+          ctx.restore();
+        },
+      });
+
+      // Volume: translucent shells around the proxy body
+      items.push({
+        d: pc.d,
+        draw: () => {
+          const rs = z.soft * pc.s;
+          const rh = z.hard * pc.s;
+          const rb = z.body * pc.s;
+          ctx.save();
+          // soft shell
+          const gs = ctx.createRadialGradient(pc.x, pc.y, rs * 0.6, pc.x, pc.y, rs);
+          gs.addColorStop(0, rgba(COL.warn, 0));
+          gs.addColorStop(0.85, rgba(COL.warn, 0));
+          gs.addColorStop(1, rgba(COL.warn, inSoft ? 0.12 : 0.04));
+          ctx.fillStyle = gs;
+          ctx.beginPath();
+          ctx.arc(pc.x, pc.y, rs, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.setLineDash([4, 6]);
+          ctx.lineDashOffset = -this.t * 8;
+          ctx.strokeStyle = rgba(COL.warn, inSoft ? 0.75 : 0.28);
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.ellipse(pc.x, pc.y, rs, rs * cam.sinPitch, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = rgba(COL.warn, 0.12);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          // hard shell
+          const pulse = blocked > 0 ? 1 + 0.12 * Math.sin(blockAge * 30) * blocked : 1;
+          const gh = ctx.createRadialGradient(pc.x, pc.y, rh * 0.5, pc.x, pc.y, rh * pulse);
+          gh.addColorStop(0, rgba("#ff7a59", 0.0));
+          gh.addColorStop(0.7, rgba("#ff7a59", 0.02 + 0.1 * blocked));
+          gh.addColorStop(1, rgba("#ff7a59", 0.1 + 0.35 * blocked));
+          ctx.fillStyle = gh;
+          ctx.beginPath();
+          ctx.arc(pc.x, pc.y, rh * pulse, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = rgba(blocked > 0 ? COL.danger : "#ff7a59", 0.45 + 0.55 * blocked);
+          ctx.lineWidth = 1.2 + 1.8 * blocked;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.ellipse(pc.x, pc.y, rh * pulse, rh * pulse * cam.sinPitch, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = rgba("#ff7a59", 0.25);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          // body proxy: glassy sphere with a person glyph
+          const gb = ctx.createRadialGradient(pc.x - rb * 0.35, pc.y - rb * 0.4, rb * 0.1, pc.x, pc.y, rb);
+          gb.addColorStop(0, "rgba(201,191,255,0.35)");
+          gb.addColorStop(1, "rgba(91,79,168,0.18)");
+          ctx.fillStyle = gb;
+          ctx.beginPath();
+          ctx.arc(pc.x, pc.y, rb, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(201,191,255,0.45)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = "rgba(231,226,255,0.75)";
+          ctx.beginPath();
+          ctx.arc(pc.x, pc.y - rb * 0.32, rb * 0.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.ellipse(pc.x, pc.y + rb * 0.32, rb * 0.42, rb * 0.3, 0, Math.PI, 0);
+          ctx.closePath();
+          ctx.fill();
+          // label
+          ctx.font = `600 10px ${FONT_MONO}`;
+          ctx.textAlign = "center";
+          // Above the soft shell, or above the hard shell when that runs off the top.
+          const ly = pc.y - rs - 8 > 70 ? pc.y - rs - 8 : Math.max(70, pc.y - rh - 10);
+          if (blocked > 0) {
+            ctx.fillStyle = rgba(COL.danger, 0.4 + 0.6 * blocked);
+            ctx.fillText("GOAL BLOCKED · too close", pc.x, ly - 13);
+          } else if (inSoft) {
+            ctx.fillStyle = COL.warn;
+            ctx.fillText(`SPEED CLAMPED ≤ ${z.maxSpeed}×`, pc.x, ly - 13);
+          }
+          ctx.fillStyle = "rgba(255,200,150,0.85)";
+          ctx.fillText(`${z.id.toUpperCase()} · block ${z.hard.toFixed(2)} m · slow ${z.maxSpeed}×`, pc.x, ly);
+          ctx.textAlign = "left";
+          ctx.restore();
+        },
+      });
     }
   }
 
@@ -1249,6 +1412,7 @@ export class RobotViz {
     });
     items.push(this.cube.held ? { d: P(palmC).d - 0.0035, draw: cubeItem.draw } : cubeItem);
 
+    this.pushProximity(cam, items, vc);
     items.sort((x, y) => y.d - x.d);
     for (const it of items) it.draw();
 
@@ -1406,6 +1570,7 @@ export class RobotViz {
       items.push({ d: pb.d - 0.05, draw: pb.draw });
     }
 
+    this.pushProximity(cam, items, vc);
     items.sort((a, b) => b.d - a.d);
     for (const it of items) it.draw();
 
@@ -1585,6 +1750,53 @@ export class RobotViz {
 
     const pal = this.palette(vc);
     const ee = this.eeWorld(vc);
+
+    // Human proximity (top-down slice through the shells)
+    const now = performance.now();
+    for (const z of vc.proximity.map(proxShells)) {
+      const zx = X(z.c.x);
+      const zy = Y(z.c.y);
+      const age = (now - (this.proxBlocked.get(z.id) ?? -1e9)) / 1000;
+      const blocked = age < 1.6 ? 1 - age / 1.6 : 0;
+      const inSoft = len(sub(ee, z.c)) < z.soft;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(zx, zy, z.soft * scale, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(COL.warn, inSoft ? 0.1 : 0.05);
+      ctx.fill();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = rgba(COL.warn, inSoft ? 0.8 : 0.45);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(zx, zy, z.hard * scale, 0, Math.PI * 2);
+      ctx.fillStyle = rgba("#ff7a59", 0.1 + 0.3 * blocked);
+      ctx.fill();
+      ctx.strokeStyle = rgba(blocked > 0 ? COL.danger : "#ff7a59", 0.65 + 0.35 * blocked);
+      ctx.lineWidth = 1.5 + 1.5 * blocked;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(zx, zy, z.body * scale, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(91,79,168,0.35)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(201,191,255,0.5)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.font = `600 9px ${FONT_MONO}`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(255,200,150,0.9)";
+      ctx.fillText(`${z.id.toUpperCase()} · z ${z.c.z.toFixed(2)}`, zx, zy - z.soft * scale - 6);
+      if (blocked > 0) {
+        ctx.fillStyle = rgba(COL.danger, 0.4 + 0.6 * blocked);
+        ctx.fillText("GOAL BLOCKED", zx, zy + z.soft * scale + 14);
+      } else if (inSoft) {
+        ctx.fillStyle = COL.warn;
+        ctx.fillText(`SLOW ≤ ${z.maxSpeed}×`, zx, zy + z.soft * scale + 14);
+      }
+      ctx.textAlign = "left";
+      ctx.restore();
+    }
 
     if (arm) {
       for (const tb of ARM_TABLES) {

@@ -9,9 +9,9 @@ import { expect, test, type Page } from "@playwright/test";
 /** Console errors the scripted flow triggers on purpose. Anything else fails the test. */
 const EXPECTED_CONSOLE_ERRORS = [/^\[NeuraRoboBridge\]:safety EMERGENCY STOP: UI e-stop$/];
 
-/** Count non-background pixels on #viz; a blank or cleared canvas returns ~0. */
-async function canvasInk(page: Page): Promise<{ w: number; h: number; ink: number; colors: number }> {
-  return page.locator("#viz").evaluate((el) => {
+/** Count non-background pixels on a canvas; a blank or cleared canvas returns ~0. */
+async function canvasInk(page: Page, selector = "#viz"): Promise<{ w: number; h: number; ink: number; colors: number }> {
+  return page.locator(selector).evaluate((el) => {
     const c = el as HTMLCanvasElement;
     const ctx = c.getContext("2d");
     if (!ctx || c.width === 0 || c.height === 0) return { w: c.width, h: c.height, ink: 0, colors: 0 };
@@ -29,16 +29,26 @@ async function canvasInk(page: Page): Promise<{ w: number; h: number; ink: numbe
   });
 }
 
-async function expectCanvasDrawn(page: Page): Promise<void> {
+async function expectCanvasDrawn(page: Page, selector = "#viz", minInk = 200): Promise<void> {
   await expect
     .poll(async () => {
-      const s = await canvasInk(page);
-      return s.ink > 200 && s.colors > 8;
-    }, { message: "#viz canvas should have drawn content" })
+      const s = await canvasInk(page, selector);
+      return s.ink > minInk && s.colors > 8;
+    }, { message: `${selector} canvas should have drawn content` })
     .toBe(true);
 }
 
+/** Telemetry counters the panel publishes as data attributes. */
+async function telemetryCounts(page: Page): Promise<{ intents: number; accepted: number; rejected: number }> {
+  return page.locator("#telemetry").evaluate((el) => {
+    const d = (el as HTMLElement).dataset;
+    return { intents: Number(d.intents ?? 0), accepted: Number(d.accepted ?? 0), rejected: Number(d.rejected ?? 0) };
+  });
+}
+
 test("demo boots, runs arm + humanoid skills, rejects proximity, e-stops", async ({ page }) => {
+  // Two skills plus the composed chain run in real time.
+  test.setTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
@@ -69,6 +79,32 @@ test("demo boots, runs arm + humanoid skills, rejects proximity, e-stops", async
 
   await page.locator("[data-skill=pick_object]").click();
   await expect(skillStatus).toContainText(/pick_object · succeeded/, { timeout: 20_000 });
+
+  // ── Intent telemetry panel ─────────────────────────────────
+  const telemetry = page.locator("#telemetry");
+  await expect(telemetry).toContainText("no implant or decoder is connected");
+  await expect.poll(async () => (await telemetryCounts(page)).accepted).toBeGreaterThanOrEqual(1);
+  const chartBefore = await canvasInk(page, "#teleChart");
+  await page.locator("#btnBurst").click();
+  // The burst mixes confidences around the 0.75 threshold: 4 pass, 3 are rejected.
+  await expect.poll(async () => (await telemetryCounts(page)).rejected).toBeGreaterThanOrEqual(3);
+  await expect(page.locator("#teleStats")).toContainText(/rejected [3-9]/);
+  await expectCanvasDrawn(page, "#teleChart", 100);
+  expect((await canvasInk(page, "#teleChart")).ink).toBeGreaterThan(chartBefore.ink);
+
+  // Dry-run ROS 2 envelopes for the commands issued so far.
+  const rosList = page.locator("#rosList");
+  await expect(rosList.locator(".ros-line")).not.toHaveCount(0);
+  await expect(rosList).toContainText("/nrb/");
+
+  // Composed skill chain shows as a step strip and runs to the end.
+  await page.locator("[data-skill=pick_place_wave]").click();
+  const chain = page.locator("#chainStrip");
+  await expect(chain).toContainText("3 skills chained");
+  await expect(chain.locator(".chain-node")).toHaveCount(3);
+  await expect(skillStatus).toContainText(/pick_place_wave · succeeded/, { timeout: 30_000 });
+  await expect(chain).toHaveAttribute("data-status", "succeeded");
+  await expect(chain.locator(".chain-step.done")).toHaveCount(await chain.locator(".chain-step").count());
 
   // ── Proximity rejection ────────────────────────────────────
   await page.locator("#btnNearHuman").click();

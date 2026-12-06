@@ -31,6 +31,13 @@ npm run demo:preview    # preview production build
 - Those tasks stay in progress until the sim reports arrival. A step that never arrives still raises `needs_help`
 - **Force step timeout** → `needs_help` banner + safe-fail recovery
 - **Export black-box** JSON / text report (why it moved)
+- **Intent telemetry panel** (below the viz):
+  - Rolling chart of the last 24 intentions: confidence bar per intention against the `minConfidence` line (0.75), coloured accepted / rejected / awaiting confirm
+  - Gate and end-to-end latency per intention against the `latencySlo` lines (`maxGateMs` 40, `maxEndToEndMs` 250); bars over budget turn orange. End-to-end includes the sim arm's travel time, so longer moves can breach it
+  - p95 latencies, accepted / rejected counts and SLO breach count
+  - **Skill chain** strip: the running skill's steps grouped by node. **Pick → place → wave (chain)** runs a `composeSkills` chain of three built-in skills
+  - **ROS 2 envelopes (dry-run):** each command is also mapped by a `Ros2TopicBackend` into a `MemoryRos2Client`; the list shows topic, message type and a summary. Nothing is published anywhere
+  - **Mixed-confidence burst** injects seven small simulated moves at confidences 0.42–0.95 so some pass and some are rejected
 - Keep-out zone (red corner) + low-confidence rejection
 - E-STOP · keyboard WASD / Esc
 - Simulator-only disclaimer banner

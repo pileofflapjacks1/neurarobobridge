@@ -527,9 +527,199 @@ kbd {
   color: var(--dim);
 }
 
+/* ─── Intent telemetry ────────────────────────────────── */
+.tele-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.6rem;
+}
+.tele-head h2 {
+  margin: 0;
+}
+.tele-slo .chip {
+  font-size: 0.62rem;
+  padding: 0.16rem 0.45rem;
+}
+.tele-wrap {
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  overflow: hidden;
+  background: #070b11;
+}
+#teleChart {
+  display: block;
+  width: 100%;
+  height: 168px;
+}
+.tele-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+  margin-top: 0.45rem;
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  color: var(--dim);
+}
+.tele-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.tele-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.tele-legend i.line {
+  width: 14px;
+  height: 0;
+  border-top: 1.5px dashed;
+  border-radius: 0;
+}
+.tele-stats {
+  margin-top: 0.45rem;
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+.tele-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.8rem;
+  margin-top: 0.7rem;
+}
+@media (max-width: 760px) {
+  .tele-cols {
+    grid-template-columns: 1fr;
+  }
+}
+.tele-cols h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.64rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  font-weight: 600;
+}
+.tele-tag {
+  margin-left: 0.3rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--warn);
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+}
+.tele-empty {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+}
+.chain-strip,
+.ros-list {
+  min-height: 84px;
+  padding: 0.5rem 0.6rem;
+  border-radius: 10px;
+  background: rgba(7, 11, 17, 0.55);
+  border: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.chain-head {
+  color: var(--text);
+  margin-bottom: 0.4rem;
+}
+.chain-strip[data-status="needs_help"] .chain-head,
+.chain-strip[data-status="failed"] .chain-head {
+  color: var(--danger);
+}
+.chain-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.4rem;
+}
+.chain-arrow {
+  color: var(--dim);
+}
+.chain-node {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.3rem 0.4rem;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(22, 33, 48, 0.6);
+}
+.chain-name {
+  font-size: 0.62rem;
+  color: var(--muted);
+}
+.chain-steps {
+  display: flex;
+  gap: 3px;
+}
+.chain-step {
+  width: 12px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.chain-step.done {
+  background: var(--accent);
+}
+.chain-step.now {
+  background: var(--violet);
+  box-shadow: 0 0 6px var(--violet);
+}
+.chain-step.fail {
+  background: var(--danger);
+  box-shadow: 0 0 6px var(--danger);
+}
+.chain-now {
+  margin-top: 0.4rem;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ros-list {
+  max-height: 150px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.ros-line {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 0.5rem;
+  padding: 0.12rem 0;
+  border-bottom: 1px solid rgba(33, 48, 66, 0.4);
+  white-space: nowrap;
+  animation: log-in 0.3s ease-out;
+}
+.ros-topic {
+  color: var(--accent);
+}
+.ros-type {
+  color: var(--violet);
+}
+.ros-sum {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tele-note {
+  font-size: 0.7rem;
+  color: var(--dim);
+}
+
 /* ─── Log ─────────────────────────────────────────────── */
 #log {
-  height: 210px;
+  height: 170px;
   overflow: auto;
   font-family: var(--mono);
   font-size: 0.71rem;
